@@ -53,7 +53,7 @@ def _company_scope(request: Request, empresa: str):
 @router.get(BASE_URL, response_class=HTMLResponse)
 async def review_audit_list(
     request: Request,
-    dias: int = Query(default=30),
+    dias: int = Query(default=7),
     estado: str = Query(default="todas"),
     empresa: str = Query(default="activa"),
     q: str = Query(default=""),
@@ -62,7 +62,7 @@ async def review_audit_list(
     denied = deny_if_not_admin(request, "/properties")
     if denied is not None:
         return denied
-    dias = dias if dias in DAYS_OPTIONS else 30
+    dias = dias if dias in DAYS_OPTIONS else 7
     estado = estado if estado in {key for key, _ in STATUS_OPTIONS} else "todas"
     empresa = "todas" if empresa == "todas" else "activa"
 
