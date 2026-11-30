@@ -170,16 +170,17 @@ def reasons_not_matching(criteria, prop) -> list:
 # Evaluación de una alerta (mismo orden que candidate_alerts)
 # ---------------------------------------------------------------------------
 
-def explain_alert(alert, prop, users_by_email: Optional[dict] = None) -> dict:
-    """Evalúa una alerta contra la propiedad con los datos de hoy.
+def prescreen_alert(alert, users_by_email: Optional[dict] = None) -> dict:
+    """Parte de la evaluación que NO depende de la propiedad (se calcula una vez por alerta).
 
-    `users_by_email`: {email en minúsculas: [User activos]} para decir si el
-    agente tiene usuario en la app (sin él no hay aviso posible).
+    Mismo orden que `candidate_alerts`: abierta, con comprador, agente activo,
+    operación con perfil y perfil completo. `users_by_email`: {email en
+    minúsculas: [User activos]} para decir si el agente tiene usuario en la app
+    (sin él no hay aviso posible).
     """
     agent = alert.agent
     criteria = alert.buyer.search_criteria if alert.buyer is not None else None
-    email = ((getattr(agent, "email", None) or "").strip().lower())
-    users = (users_by_email or {}).get(email, []) if email else []
+    users = (users_by_email or {}).get(agent_email(agent), [])
 
     excluded = []
     if alert.status not in pms.CANDIDATE_STATUSES:
@@ -199,14 +200,6 @@ def explain_alert(alert, prop, users_by_email: Optional[dict] = None) -> dict:
             missing = buyer_matching.missing_profile_fields(criteria)
             if missing:
                 excluded.append("Perfil incompleto: falta " + buyer_matching.missing_profile_text(missing))
-
-    reasons = reasons_not_matching(criteria, prop) if criteria is not None else []
-    if excluded:
-        outcome = OUTCOME_EXCLUDED
-    elif reasons:
-        outcome = OUTCOME_NO_MATCH
-    else:
-        outcome = OUTCOME_MATCH
     return {
         "alert": alert,
         "buyer_name": pms.buyer_name(alert),
@@ -215,8 +208,28 @@ def explain_alert(alert, prop, users_by_email: Optional[dict] = None) -> dict:
         "company": alert.company,
         "criteria": criteria,
         "criteria_summary": buyer_matching.criteria_summary(criteria),
-        "outcome": outcome,
         "excluded": excluded,
+    }
+
+
+def explain_alert(alert, prop, users_by_email: Optional[dict] = None, pre: Optional[dict] = None) -> dict:
+    """Evalúa una alerta contra la propiedad con los datos de hoy.
+
+    `pre`: resultado de `prescreen_alert` ya calculado (el listado evalúa
+    muchas propiedades contra las mismas alertas).
+    """
+    base = pre if pre is not None else prescreen_alert(alert, users_by_email)
+    criteria = base["criteria"]
+    reasons = reasons_not_matching(criteria, prop) if criteria is not None else []
+    if base["excluded"]:
+        outcome = OUTCOME_EXCLUDED
+    elif reasons:
+        outcome = OUTCOME_NO_MATCH
+    else:
+        outcome = OUTCOME_MATCH
+    return {
+        **base,
+        "outcome": outcome,
         "reasons": reasons,
         # Encajaría si no estuviera fuera del cruce (cerrada, agente inactivo…)
         "fits_profile": criteria is not None and not reasons,
@@ -410,9 +423,19 @@ def _review_facts(review, prop, now: datetime) -> dict:
     return facts
 
 
-def _simulate(prop, pool: list, users_by_email: dict) -> list:
-    """Evalúa todas las alertas abiertas con comprador contra la propiedad (datos de hoy)."""
-    return [explain_alert(alert, prop, users_by_email) for alert in pool]
+def _simulate(prop, pre_rows: list) -> list:
+    """Evalúa las alertas ya prefiltradas (`prescreen_alert`) contra la propiedad (datos de hoy)."""
+    return [explain_alert(row["alert"], prop, pre=row) for row in pre_rows]
+
+
+def _simulate_matches(prop, candidates: list) -> list:
+    """Solo las que encajan hoy, con el cruce booleano (rápido): el listado evalúa muchas
+    propiedades contra las mismas alertas y no necesita los motivos de las que no encajan."""
+    return [
+        {**row, "outcome": OUTCOME_MATCH, "reasons": [], "fits_profile": True}
+        for row in candidates
+        if row["criteria"] is not None and buyer_matching.criteria_matches_property(row["criteria"], prop)
+    ]
 
 
 def _diagnosis(review, prop, registered: list, simulated_matches: list, match_notifications: list,
@@ -469,7 +492,7 @@ def _diagnosis(review, prop, registered: list, simulated_matches: list, match_no
     return notes
 
 
-def audit_rows(db: Session, company_ids, days: int = 30, status: Optional[str] = None,
+def audit_rows(db: Session, company_ids, days: int = 7, status: Optional[str] = None,
                now: Optional[datetime] = None, search: Optional[str] = None) -> dict:
     """Filas del listado y resumen. `company_ids`: id, lista o None (todas).
     `search`: una propiedad concreta (título, referencia, código, población o id); con
@@ -482,6 +505,10 @@ def audit_rows(db: Session, company_ids, days: int = 30, status: Optional[str] =
 
     pool = open_alerts_with_buyer(db)
     users_by_email = users_by_agent_email(db, [a.agent for a in pool] + [p.agent for p in props])
+    # La parte que no depende de la propiedad se calcula una vez; contra cada
+    # propiedad solo se evalúan las alertas que pueden entrar al cruce
+    pre_rows = [prescreen_alert(alert, users_by_email) for alert in pool]
+    candidates = [row for row in pre_rows if not row["excluded"]]
     matches_by_prop = _matches_by_property(db, prop_ids)
     match_notifs = _notifications_by_entity(db, NotificationKind.PROPERTY_MATCH, pms.ENTITY, prop_ids)
     review_notifs = _review_notifications(db, [r.id for r in reviews])
@@ -492,8 +519,7 @@ def audit_rows(db: Session, company_ids, days: int = 30, status: Optional[str] =
         facts = _review_facts(review, prop, now)
         facts["captador_users"] = users_by_email.get(agent_email(prop.agent), [])
         registered = matches_by_prop.get(prop.id, [])
-        evaluated = _simulate(prop, pool, users_by_email)
-        simulated = [r for r in evaluated if r["outcome"] == OUTCOME_MATCH]
+        simulated = _simulate_matches(prop, candidates)
         m_notifs = match_notifs.get(prop.id, [])
         r_notifs = review_notifs.get(review.id, [])
         rows.append({
@@ -522,22 +548,23 @@ def audit_rows(db: Session, company_ids, days: int = 30, status: Optional[str] =
         "with_registered": sum(1 for r in rows if r["registered"]),
         "with_simulated": sum(1 for r in rows if r["simulated"]),
         "notifications": sum(len(r["match_notifications"]) for r in rows),
-        "pool": pool_summary(pool, users_by_email),
+        "pool": pool_summary(pre_rows),
     }
     return {"rows": rows, "summary": summary, "now": now}
 
 
-def pool_summary(pool: list, users_by_email: dict) -> dict:
+def pool_summary(pre_rows: list) -> dict:
     """Cuántos compradores pueden entrar hoy al cruce, y dónde se van quedando por el camino."""
-    total = len(pool)
-    active = [a for a in pool if a.agent is not None and a.agent.is_active]
+    alerts = [r["alert"] for r in pre_rows]
+    active = [a for a in alerts if a.agent is not None and a.agent.is_active]
     with_profile_op = [a for a in active if buyer_matching.profile_applies(a.business_type)]
     with_criteria = [a for a in with_profile_op if a.buyer is not None and a.buyer.search_criteria is not None]
     complete = [a for a in with_criteria if buyer_matching.profile_is_complete(a.buyer.search_criteria)]
-    with_user = [a for a in complete if users_by_email.get(agent_email(a.agent))]
+    complete_ids = {a.id for a in complete}
+    with_user = [r for r in pre_rows if r["alert"].id in complete_ids and r["agent_users"]]
     by_company = Counter((a.company.name if a.company is not None else "—") for a in complete)
     return {
-        "total": total,
+        "total": len(alerts),
         "active_agent": len(active),
         "profile_operation": len(with_profile_op),
         "with_criteria": len(with_criteria),
@@ -567,7 +594,7 @@ def audit_detail(db: Session, prop, now: Optional[datetime] = None) -> dict:
 
     registered = _matches_by_property(db, [prop.id]).get(prop.id, [])
     registered_by_alert = {m.alert_id: m for m in registered}
-    evaluated = _simulate(prop, pool, users_by_email)
+    evaluated = _simulate(prop, [prescreen_alert(alert, users_by_email) for alert in pool])
     for row in evaluated:
         row["match"] = registered_by_alert.get(row["alert"].id)
     closed_rows = [r for r in (explain_alert(a, prop, users_by_email) for a in closed) if r["fits_profile"]]

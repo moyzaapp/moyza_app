@@ -323,3 +323,13 @@ compradores compatibles (nunca se avisa a sí mismo); agentes sin usuario activo
 incompletos (falta población o dormitorios máximos con la regla nueva); población/zona/tipo con
 texto distinto al de la propiedad (acentos); dato vacío en la propiedad (dormitorios, CP);
 precio por encima del máximo; alertas cerradas.
+
+Ajustes del 2026-11-30 (fluidez y lectura): periodo por defecto 7 días y buscador de propiedad
+(título, referencia, código, población o id; con búsqueda no se limita el periodo). La parte de la
+evaluación que no depende de la propiedad (`prescreen_alert`: abierta, comprador, agente activo,
+operación, perfil completo) se calcula una vez por alerta, y el listado usa el cruce booleano
+(`criteria_matches_property`, ~5 µs por par) en lugar de los motivos (~30 µs): 100 propiedades ×
+2.000 candidatas ≈ 1 s. Los motivos solo se calculan en el detalle. En el listado la columna
+«Encajan hoy» nombra a los compradores (hasta 4) con su agente; en el detalle los bloques de
+compradores son desplegables (`<details>`), «Encajan hoy» y «Registrados» van primero y abiertos,
+y cada comprador es una línea resumida que se despliega para ver perfil, motivos y enlace.

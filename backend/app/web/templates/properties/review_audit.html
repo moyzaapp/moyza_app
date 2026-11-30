@@ -154,9 +154,17 @@
                             <p class="text-xs text-gray-400">Sin OK: no hubo cruce</p>
                             {% endif %}
                         </td>
-                        <td class="px-4 py-3 min-w-[9rem]">
+                        <td class="px-4 py-3 min-w-[12rem]">
                             <p class="text-2xl font-bold tabular-nums {{ 'text-gray-900' if row.simulated else 'text-gray-400' }}">{{ row.simulated | length }}</p>
                             <p class="text-xs text-gray-500">{{ row.simulated_agents }} agentes</p>
+                            {% if row.simulated %}
+                            <ul class="mt-1 text-xs text-gray-700 space-y-0.5">
+                                {% for r in row.simulated[:4] %}
+                                <li class="break-words">{{ r.buyer_name }} <span class="text-gray-500">· {{ r.agent.name if r.agent else "Sin agente" }}{% if r.company and r.company.id != p.company_id %} · {{ r.company.name }}{% endif %}</span></li>
+                                {% endfor %}
+                                {% if row.simulated | length > 4 %}<li class="text-gray-500">y {{ row.simulated | length - 4 }} más (ver detalle)</li>{% endif %}
+                            </ul>
+                            {% endif %}
                         </td>
                         <td class="px-4 py-3 min-w-[9rem]">
                             <p class="text-gray-900 tabular-nums">{{ row.match_notifications | length }} <span class="text-xs text-gray-500">compradores</span></p>
