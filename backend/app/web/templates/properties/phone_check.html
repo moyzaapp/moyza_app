@@ -149,6 +149,18 @@
 
             </div>
 
+            {# «Ver en Propiedades» (PLAN_CARTERA_COMPLETA_LISTADO.md D5): la pestaña donde se ve, con la
+               referencia en el buscador; no abre la ficha. Sin pestaña donde verla, no hay enlace. #}
+            {% if item.link %}
+            <a
+                href="{{ item.link }}"
+                class="mt-2 inline-flex items-center gap-1.5 min-h-10 text-sm font-medium text-blue-600 hover:text-blue-700 hover:underline underline-offset-2"
+            >
+                Ver en Propiedades
+                <svg class="w-4 h-4" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13.5 4.5 21 12m0 0-7.5 7.5M21 12H3"/></svg>
+            </a>
+            {% endif %}
+
         </li>
 
         {% endfor %}

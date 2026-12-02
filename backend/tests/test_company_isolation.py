@@ -257,11 +257,12 @@ def test_titulo_y_marca_siguen_a_la_empresa(moyza, moes):
 # Excepción acotada: pestaña "Propiedades de {otra empresa}" en /properties
 # ---------------------------------------------------------------------------
 
-def test_pestana_otra_empresa_lista_solo_inventario_disponible(moyza, moes, db, moes_data, companies):
-    """MOYZA ve en solo lectura las propiedades activas y disponibles de MOES.
+def test_pestana_otra_empresa_lista_la_cartera(moyza, moes, db, moes_data, companies):
+    """MOYZA ve en solo lectura la cartera de MOES.
 
-    El detalle sigue acotado a la empresa activa y una propiedad No
-    disponible de la otra empresa no aparece.
+    El detalle sigue acotado a la empresa activa. Desde 2026-12-02 la pestaña
+    enseña toda la cartera: una propiedad No disponible de la otra empresa
+    aparece con su marca (PLAN_CARTERA_COMPLETA_LISTADO.md D3).
     """
     from app.core.constants import PropertyStatus
     from app.models.property import Property
@@ -290,7 +291,8 @@ def test_pestana_otra_empresa_lista_solo_inventario_disponible(moyza, moes, db, 
     assert f"{tag} PROP" in body
     assert moes_data["agent"].name in body           # agente captador visible
     assert moes_data["client"].name not in body      # propietario nunca
-    assert f"{tag} NO-DISPONIBLE" not in body
+    assert f"{tag} NO-DISPONIBLE" in body
+    assert "No disponible" in body
     assert f'href="/properties/{prop.id}"' not in body  # sin enlace al detalle
     assert f'href="/visits/new/{prop.id}"' in body      # sí a registrar visita
 

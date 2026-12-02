@@ -62,8 +62,11 @@ OWNER_PHONE = "34600112233"
 
 RESULT_KEYS = {
     "id", "title", "referencia", "address", "city", "zona", "property_type", "business_type",
-    "price", "moneda", "status", "agent_name", "company", "owner_masked",
+    "price", "moneda", "status", "agent_id", "agent_name", "company_id", "company", "owner_masked",
 }
+# La ruta añade a cada resultado el enlace "Ver en Propiedades"
+# (PLAN_CARTERA_COMPLETA_LISTADO.md D5)
+ROUTE_RESULT_KEYS = RESULT_KEYS | {"link"}
 
 
 def _owner(env, phone=OWNER_PHONE, name=OWNER_NAME, email=OWNER_EMAIL, props=("ana",)):
@@ -286,7 +289,9 @@ def test_forma_de_la_fila_y_sin_datos_del_cliente(env):
         "price": 120000,
         "moneda": "EUR",
         "status": PropertyStatus.ACTIVE,
+        "agent_id": prop.agent_id,
         "agent_name": "Agente Ana",
+        "company_id": prop.company_id,
         "company": {"name": "MOYZA", "primary_color": "#000000"},
         "owner_masked": "Mar*** Na*** Ló***",
     }
@@ -347,7 +352,7 @@ def test_ruta_agente_consulta_un_numero_valido(env):
     assert check["phone"] == "34600112233"
     assert (check["country_code"], check["local_number"]) == ("34", "600112233")
     assert _titles(check["results"]) == ["Piso Bea"]
-    assert all(set(row) == RESULT_KEYS for row in check["results"])
+    assert all(set(row) == ROUTE_RESULT_KEYS for row in check["results"])
     assert check["results"][0]["owner_masked"] == "Mar*** Na*** Ló***"
 
     assert _activity_path(request) == "/properties?tab=phone_check · tel 34600112233 · 1 propiedades"

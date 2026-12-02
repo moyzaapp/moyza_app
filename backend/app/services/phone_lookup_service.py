@@ -30,8 +30,9 @@ from app.models.client import Client
 from app.models.company import Company
 from app.models.property import Property
 
-# Estados en los que una propiedad sigue en cartera
-PORTFOLIO_STATUSES = (PropertyStatus.ACTIVE, PropertyStatus.RESERVED, PropertyStatus.PAUSED)
+# Estados en los que una propiedad sigue en cartera (los mismos que enseña el
+# listado de Propiedades sin filtro)
+PORTFOLIO_STATUSES = PropertyStatus.PORTFOLIO
 
 # Asteriscos fijos de la máscara: siempre los mismos para no revelar la longitud
 MASK = "***"
@@ -103,7 +104,9 @@ def lookup_properties_by_phone(db: Session, phone, company_ids) -> list[dict]:
 
     Claves: id, title, referencia, address (solo la calle, `street_only`),
     city, zona, property_type, business_type, price, moneda, status,
-    agent_name, company ({"name", "primary_color"} o None) y owner_masked.
+    agent_id, agent_name, company_id, company ({"name", "primary_color"} o
+    None) y owner_masked. `agent_id` y `company_id` sirven a la ruta para
+    componer el enlace "Ver en Propiedades" (PLAN_CARTERA_COMPLETA_LISTADO.md D5).
     Orden: empresa, título.
     """
     target = canonical_phone(phone)
@@ -149,6 +152,7 @@ def lookup_properties_by_phone(db: Session, phone, company_ids) -> list[dict]:
             Property.price,
             Property.moneda,
             Property.status,
+            Property.agent_id,
             Agent.name.label("agent_name"),
             Company.id.label("company_id"),
             Company.name.label("company_name"),
@@ -176,7 +180,9 @@ def lookup_properties_by_phone(db: Session, phone, company_ids) -> list[dict]:
             "price": row.price,
             "moneda": row.moneda,
             "status": row.status,
+            "agent_id": row.agent_id,
             "agent_name": row.agent_name,
+            "company_id": row.company_id,
             "company": company,
             "owner_masked": mask_name(row.owner_name),
         })

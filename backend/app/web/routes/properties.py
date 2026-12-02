@@ -37,6 +37,7 @@ from app.models.report import Report
 from app.services.ai_valuation import AIValuationService
 
 from pathlib import Path
+from urllib.parse import urlencode
 
 from app.core.constants import PropertyReviewStatus
 from app.models.property_review import PropertyReview
@@ -177,6 +178,10 @@ def _public_url_field(form) -> tuple[dict, str | None]:
 def _readonly_property_rows(query, search: str, include_address: bool = True) -> list[dict]:
     """Filas de solo lectura para "Resto de propiedades" y "Propiedades de {otra empresa}".
 
+    Cada fila lleva `is_available` (False si `estado_inmueble` dice "No
+    disponible") para la marca de la tabla: las pestañas enseñan toda la
+    cartera, también las No disponibles (PLAN_CARTERA_COMPLETA_LISTADO.md D3).
+
     Se construyen con `with_entities` sobre columnas explícitas (sin
     `Property.client`/`client_id`) para que el propietario ni siquiera se
     cargue desde el backend, en vez de depender de que la plantilla
@@ -226,6 +231,7 @@ def _readonly_property_rows(query, search: str, include_address: bool = True) ->
             # Enlace a la web (PLAN_ENVIO_PROPIEDAD_COMPRADOR.md §4.2)
             Property.public_url,
             Property.referencia,
+            Property.estado_inmueble,
         )
         .order_by(Property.price.desc().nullslast(), Property.title.asc())
         .all()
@@ -234,6 +240,8 @@ def _readonly_property_rows(query, search: str, include_address: bool = True) ->
     for row in rows:
         data = dict(row._mapping)
         data["public_url"] = (data.get("public_url") or "").strip() or None
+        estado = data.pop("estado_inmueble", None)
+        data["is_available"] = (estado or "").strip().lower() != Property.NOT_AVAILABLE_STATE
         result.append(data)
     return result
 
@@ -308,11 +316,46 @@ def _phone_check(db, country_code, number, other_code, companies=()) -> dict:
     return check
 
 
+def _phone_result_link(item: dict, company_ids, admin_view: bool, agent, show_others_tab: bool,
+                       multi_company: bool) -> str | None:
+    """Enlace "Ver en Propiedades" de un resultado de "Consultar teléfono" (D5).
+
+    Abre la pestaña donde se ve la propiedad con la referencia ya escrita en
+    el buscador (`search=`), sin abrir la ficha: el propietario sigue
+    enmascarado. Sin referencia se busca por el título.
+
+    `_phone_check` solo busca en las empresas de trabajo (`company_ids`: la
+    activa, o todas las del agente en la vista unificada), así que hay dos
+    casos (PLAN_CARTERA_COMPLETA_LISTADO.md D5):
+
+    - el admin, o la propiedad es del propio agente → "Mis propiedades";
+    - de otro agente o sin agente → "Resto de {empresa}" (`tab=others`, con
+      `company_id` si la vista unificada tiene varias empresas).
+
+    Un resultado de otra empresa no se da hoy; si llegara, o si no hay
+    pestaña donde verla (usuario sin ficha de agente), None: no hay enlace.
+    """
+    term = (item.get("referencia") or item.get("title") or "").strip()
+    if not term or item.get("company_id") not in set(company_ids):
+        return None
+
+    if admin_view or (agent is not None and item.get("agent_id") == agent.id):
+        return "/properties?" + urlencode({"search": term})
+
+    if not show_others_tab:
+        return None
+    params = {"tab": "others"}
+    if multi_company:
+        params["company_id"] = item["company_id"]
+    params["search"] = term
+    return "/properties?" + urlencode(params)
+
+
 @router.get("/properties", response_class=HTMLResponse)
 async def properties_page(
     request: Request,
     tab: str = Query(default="mine"),
-    filtro: str = Query(default="activas"),
+    filtro: str = Query(default=""),
     company_id: int | None = Query(default=None),
     phone_country_code: str | None = Query(default=None),
     phone_number: str | None = Query(default=None),
@@ -337,24 +380,25 @@ async def properties_page(
 
     admin_view = is_admin(current_user)
 
-    # Filtro por tarjeta: 'activas' (por defecto) | 'no_disponible' |
+    # Filtro por tarjeta: '' (por defecto, ninguna tarjeta marcada: toda la
+    # cartera, PLAN_CARTERA_COMPLETA_LISTADO.md D1) | 'activas' (Activa y
+    # disponible) | 'no_disponible' |
     # 'revision' (propiedades nuevas por revisar, PLAN_REVISION_PROPIEDADES_NUEVAS.md §4.4-4) |
     # 'sin_agente' (solo admin: el ETL dejó la propiedad sin captador porque
     # el del CRM no está en su diccionario, PLAN_PROPIEDAD_SIN_AGENTE_ETL.md §4;
-    # para un agente es un filtro desconocido).
-    # Por ahora no se ofrece una vista con todas las propiedades.
+    # para un agente es un filtro desconocido y cae en toda la cartera).
     allowed_filters = ("activas", "no_disponible", "revision")
     if admin_view:
         allowed_filters += ("sin_agente",)
-    filtro = filtro if filtro in allowed_filters else "activas"
+    filtro = filtro if filtro in allowed_filters else ""
     agent = None if admin_view else get_agent_from_user(current_user, db)
 
     # La pestaña "Resto de propiedades" solo aplica a agentes: el admin ya ve
     # el inventario completo en "Mis propiedades".
     show_others_tab = not admin_view and agent is not None
 
-    # "Propiedades de {otra empresa}": inventario activo y disponible de las
-    # demás empresas activas (las que no son de trabajo), visible para todos
+    # "Propiedades de {otra empresa}": cartera (Activa, Reservada y Pausada)
+    # de las demás empresas activas (las que no son de trabajo), visible para todos
     # los roles. Es la única excepción al aislamiento por empresa y se limita
     # a este listado de solo lectura (sin propietario, sin enlace al detalle,
     # sin visitas ni edición). Un agente unificado en MOYZA y MOES no tiene
@@ -398,6 +442,13 @@ async def properties_page(
         )
     else:
         phone_check = _phone_check(db, None, None, None, phone_companies)
+
+    # "Ver en Propiedades" en cada resultado (D5): la pestaña donde se ve,
+    # con la referencia en el buscador
+    for item in phone_check["results"]:
+        item["link"] = _phone_result_link(
+            item, company_ids, admin_view, agent, show_others_tab, multi_company
+        )
 
     if phone_check["searched"]:
         request.state.activity_path = (
@@ -463,7 +514,14 @@ async def properties_page(
         db.query(PropertyReview.property_id).filter(PropertyReview.status.in_(review_statuses))
     )
 
-    # Los contadores reflejan el total del usuario, no el resultado de la búsqueda
+    # En cartera (D1): Activa, Reservada y Pausada, también las Activas "No
+    # disponible". Es la lista sin filtro y el contador de "Mis propiedades".
+    in_portfolio = Property.status.in_(PropertyStatus.PORTFOLIO)
+
+    # Los contadores reflejan el total del usuario, no el resultado de la búsqueda.
+    # Las tarjetas cuentan como siempre (D2, D6); base_query sigue siendo "no
+    # archivadas" para ellas.
+    portfolio_count = base_query.filter(in_portfolio).count()
     active_count = base_query.filter(is_active).count()
     not_available_count = base_query.filter(is_not_available).count()
     review_count = base_query.filter(in_review).count()
@@ -475,7 +533,9 @@ async def properties_page(
 
     filtered_query = base_query
 
-    if filtro == "activas":
+    if filtro == "":
+        filtered_query = filtered_query.filter(in_portfolio)
+    elif filtro == "activas":
         filtered_query = filtered_query.filter(is_active)
     elif filtro == "no_disponible":
         filtered_query = filtered_query.filter(is_not_available)
@@ -489,6 +549,9 @@ async def properties_page(
 
         conditions = [
             Property.title.ilike(pattern),
+            # Referencia: "Ver en Propiedades" de "Consultar teléfono" llega con
+            # ella en el buscador (PLAN_CARTERA_COMPLETA_LISTADO.md D5)
+            Property.referencia.ilike(pattern),
             Property.address.ilike(pattern),
             Property.city.ilike(pattern),
             Client.name.ilike(pattern),
@@ -526,8 +589,9 @@ async def properties_page(
             numeric_title.desc().nullslast()
         ).all()
 
-    # "Resto de propiedades": inventario activo de la empresa que NO está
-    # asociado al agente logueado (sin datos del propietario). Con varias
+    # "Resto de propiedades": cartera de la empresa (Activa, Reservada y
+    # Pausada, también las No disponibles; PLAN_CARTERA_COMPLETA_LISTADO.md D3)
+    # que NO está asociada al agente logueado (sin datos del propietario). Con varias
     # empresas (vista unificada), una pestaña "Resto de {empresa}" por cada
     # una, con su contador; filas solo de la seleccionada.
     other_properties = []
@@ -537,8 +601,7 @@ async def properties_page(
     def others_query(others_company_id):
         return scope_properties(
             db.query(Property).filter(
-                Property.status == PropertyStatus.ACTIVE,
-                Property.available_clause(),
+                in_portfolio,
                 or_(Property.agent_id != agent.id, Property.agent_id.is_(None)),
             ),
             others_company_id
@@ -559,17 +622,14 @@ async def properties_page(
             other_properties = _readonly_property_rows(others_base, search)
 
     # Pestañas de las otras empresas: contador por empresa y filas solo de la
-    # seleccionada. Mismo criterio de inventario que "Resto de propiedades".
+    # seleccionada. Mismo criterio que "Resto de propiedades": toda la cartera.
     other_company_tabs = []
     # False solo si la calle de la otra empresa se oculta (ver más abajo)
     readonly_address_visible = True
 
     for other in other_companies:
         other_company_base = scope_properties(
-            db.query(Property).filter(
-                Property.status == PropertyStatus.ACTIVE,
-                Property.available_clause(),
-            ),
+            db.query(Property).filter(in_portfolio),
             other.id
         )
         other_company_tabs.append({
@@ -603,6 +663,7 @@ async def properties_page(
             "agents": agents,
             "current_user": current_user,
             "active_count": active_count,
+            "portfolio_count": portfolio_count,
             "not_available_count": not_available_count,
             "review_count": review_count,
             "no_agent_count": no_agent_count,
