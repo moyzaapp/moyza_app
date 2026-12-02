@@ -464,9 +464,13 @@ METRIC_CSV_COLUMNS = {
         ("Visitante", lambda r: r["visitor_name"]),
         ("Propiedad", _csv_property),
         ("Ciudad", lambda r: r["property_city"] or ""),
+        # Empresa en la que se registró: las hojas de visita son por agente, de
+        # cualquier empresa (PLAN_HOJAS_VISITA_POR_AGENTE.md, D6)
+        ("Empresa", lambda r: r["company_name"]),
         ("Participación", lambda r: r["role"].capitalize()),
         ("Estado", lambda r: VISIT_STATUS_LABELS.get(r["status"], r["status"] or "")),
-        ("Ficha", lambda r: f"/visits/{r['visit_id']}/download" if r["has_pdf"] else ""),
+        # Sin enlace si la empresa activa no puede abrir la visita
+        ("Ficha", lambda r: f"/visits/{r['visit_id']}/download" if r["has_pdf"] and r["visit_visible"] else ""),
     ),
 }
 

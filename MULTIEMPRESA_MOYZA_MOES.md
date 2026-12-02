@@ -678,6 +678,32 @@ Sin migración ni variables nuevas: desplegar el código y `docker restart moyza
 docker exec moyza_backend python -m pytest tests/test_closing_service.py tests/test_closings_routes.py tests/test_closings_shared_routes.py tests/test_closings_metric.py -q
 ```
 
+### Hojas de visita por agente, de cualquier empresa (PLAN_HOJAS_VISITA_POR_AGENTE.md, 2026-12-02)
+
+```bash
+docker exec moyza_backend alembic upgrade head      # u7v8w9x0y1z2: recalcula hojas_visita de los snapshots congelados
+docker restart moyza_backend
+```
+
+- «Hojas de visita» de un agente = todas las visitas en las que participó (principal o
+  acompañante), las registre la empresa que las registre, como los contactos. Un agente de
+  MOYZA suma la visita de MOES en la que fue de acompañante, y viceversa. Vale en
+  Rendimiento, la lupa y el Inicio por agente (tabla y ranking del equipo, tendencia semanal,
+  última actividad). La vista unificada del agente cuenta cada visita una vez.
+- El KPI de equipo «Hojas de visita» del Inicio del admin no cambia: visitas registradas en
+  la empresa, cada una una vez.
+- La migración (solo datos) recalcula `hojas_visita` de **todos** los snapshots congelados
+  (semana, mes, año) con la regla nueva; notas, resto de métricas y `locked_at` se conservan.
+  Un agente en las dos empresas queda con el mismo número en sus dos snapshots. Downgrade:
+  vuelve a contar solo las visitas registradas en la empresa del snapshot.
+- Al editar los agentes de una visita, quitar al acompañante o borrarla se recalculan las
+  hojas de visita congeladas que contienen su fecha, para los agentes de antes y de después.
+- La lupa marca «Registrada en {empresa}» en las visitas de otra empresa (sin enlace a la
+  ficha si la empresa activa no puede abrirla) y el CSV lleva la columna «Empresa».
+- Misma advertencia de cabezas que la subsección anterior: en esta rama la cabeza es
+  `u7v8w9x0y1z2` (sobre `t6u7v8w9x0y1`); una base con la fila de Captaciones
+  (`q3c4p5t6a7b8`) necesita `alembic merge`.
+
 ## 16. Excepciones: qué cruza empresas (2026-10-20)
 
 Detalle en `PLAN_SUGERENCIAS_MULTIEMPRESA.md`. Las propiedades **sugeridas**
@@ -929,6 +955,8 @@ Detalle en `PLAN_VISTA_UNIFICADA_AGENTES.md` (fases A a F) y
   {empresa}, a propiedades de cualquier empresa") y marca con distintivo, sin
   enlace, las propiedades de otra empresa. Los snapshots congelados no
   cambian (antes no había visitas cruzadas y el backfill mantiene la cifra).
+  *Desde el 2026-12-02 la métrica es por agente, de cualquier empresa (§15,
+  PLAN_HOJAS_VISITA_POR_AGENTE.md).*
 
 **Resultados del agente** (fase F de `PLAN_VISTA_UNIFICADA_AGENTES.md`):
 
@@ -1052,7 +1080,7 @@ la configuración del usuario".
   y el total del equipo también. Igual en el equipo, la tendencia semanal y la
   "última actividad" del Inicio. Captaciones y bajadas siguen por empresa de
   la propiedad, cierres por empresa del cierre y hojas de visita por empresa
-  de la visita. La lupa marca con distintivo, sin enlace, las alertas de otra
+  de la visita (por agente, de cualquier empresa, desde el 2026-12-02: §15). La lupa marca con distintivo, sin enlace, las alertas de otra
   empresa y el CSV lleva la columna "Empresa".
 - Snapshots: no se recalculan. `agent_performance_reports.contacts_all_companies`
   (migración `m9t0y1z2a3b4`) dice con qué regla se congeló cada uno: False en

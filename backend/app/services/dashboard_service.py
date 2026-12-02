@@ -21,6 +21,11 @@ Reglas:
   (PLAN_LISTAS_AGENTES_POR_EMPRESA.md §3-2): el equipo de una empresa suma
   los de sus agentes estén donde estén las alertas, y la suma de empresas
   del agente los cuenta una sola vez (`sum_company_metrics`).
+- "Hojas de visita" por agente (ranking, tabla del equipo, tendencia y
+  última actividad) también es de cualquier empresa y cuenta una vez en la
+  suma de empresas (PLAN_HOJAS_VISITA_POR_AGENTE.md, D1-D3). El KPI de
+  equipo del admin sigue siendo las visitas registradas en la empresa, cada
+  una una vez (`_company_visit_count`).
   El Inicio del admin es siempre de una empresa (`admin_home` usa
   `company_id`, la primera y única de la lista).
 - Las métricas salen de `PerformanceReportService` (misma fórmula que
@@ -274,7 +279,13 @@ class DashboardService:
         return scope_active_agents(self.db.query(Agent), self._company_scope()).order_by(Agent.name.asc()).all()
 
     def _visit_counts(self, agent_ids, start: datetime, end: datetime) -> dict:
-        """Hojas de visita por agente participante (principal + acompañante)."""
+        """Hojas de visita por agente participante (principal + acompañante).
+
+        Por agente, de cualquier empresa (PLAN_HOJAS_VISITA_POR_AGENTE.md, D3;
+        mismo criterio que `PerformanceReportService._visits_query`): sin
+        filtro de empresa, así que no depende de las empresas del servicio.
+        El KPI de equipo es otro (`_company_visit_count`).
+        """
         counts = {}
         if not agent_ids:
             return counts
@@ -282,9 +293,6 @@ class DashboardService:
             rows = (
                 self.db.query(column, func.count(PropertyVisit.id))
                 .filter(
-                    # Empresa de la visita, sea de quien sea la propiedad
-                    # (PLAN_VISITAS_OTRA_EMPRESA.md §2, mismo criterio que `_visits_query`)
-                    company_match(PropertyVisit.company_id, self._company_scope()),
                     column.in_(agent_ids),
                     PropertyVisit.created_at >= start,
                     PropertyVisit.created_at <= end,
@@ -302,9 +310,9 @@ class DashboardService:
         Mismo criterio que `PerformanceReportService.metrics_for_period`, con
         una consulta agrupada por indicador en lugar de una por agente. Con
         varias empresas, cada una con su criterio (snapshot o vivo) y sumadas
-        con `sum_company_metrics`: los contactos, que ya son de cualquier
-        empresa en cada parte, cuentan una sola vez
-        (PLAN_LISTAS_AGENTES_POR_EMPRESA.md §3-2).
+        con `sum_company_metrics`: los contactos y las hojas de visita, que ya
+        son de cualquier empresa en cada parte, cuentan una sola vez
+        (PLAN_LISTAS_AGENTES_POR_EMPRESA.md §3-2, PLAN_HOJAS_VISITA_POR_AGENTE.md D2).
         """
         agent_ids = list(agent_ids)
         if not agent_ids:
@@ -739,14 +747,16 @@ class DashboardService:
         return {(agent_id, monday): total for agent_id, monday, total in rows}
 
     def _weekly_visits(self, agent_ids, start: datetime, end: datetime) -> dict:
-        """{(agent_id, lunes): hojas de visita} por agente participante."""
+        """{(agent_id, lunes): hojas de visita} por agente participante.
+
+        De cualquier empresa, como `_visit_counts` (PLAN_HOJAS_VISITA_POR_AGENTE.md, D3).
+        """
         week = func.date_trunc("week", PropertyVisit.created_at)
         result = {}
         for column in (PropertyVisit.agent_id, PropertyVisit.companion_agent_id):
             rows = (
                 self.db.query(column, week.label("week"), func.count(PropertyVisit.id))
                 .filter(
-                    company_match(PropertyVisit.company_id, self._company_scope()),
                     column.in_(list(agent_ids)),
                     PropertyVisit.created_at >= start,
                     PropertyVisit.created_at <= end,
@@ -881,7 +891,9 @@ class DashboardService:
         """Visitas de la empresa (cada visita una vez, aunque fuera con acompañante).
 
         Las registradas en la empresa, sea de quien sea la propiedad
-        (PLAN_VISITAS_OTRA_EMPRESA.md §2).
+        (PLAN_VISITAS_OTRA_EMPRESA.md §2). Es el KPI de equipo: a diferencia
+        de las hojas de visita por agente (`_visit_counts`, de cualquier
+        empresa), sigue siendo de la empresa (PLAN_HOJAS_VISITA_POR_AGENTE.md, D3).
         """
         return (
             self.db.query(func.count(PropertyVisit.id))
@@ -1116,8 +1128,9 @@ class DashboardService:
     def last_activity_by_agent(self, agent_ids) -> dict:
         """Última actividad de cada agente: visita (principal o acompañante), seguimiento o alerta leída.
 
-        Visitas, las registradas en la empresa; seguimientos y lecturas, en sus
-        alertas de cualquier empresa (PLAN_LISTAS_AGENTES_POR_EMPRESA.md §3-2).
+        Visitas, las de cualquier empresa (PLAN_HOJAS_VISITA_POR_AGENTE.md, D3);
+        seguimientos y lecturas, en sus alertas de cualquier empresa
+        (PLAN_LISTAS_AGENTES_POR_EMPRESA.md §3-2).
         """
         agent_ids = list(agent_ids)
         last = {}
@@ -1131,7 +1144,7 @@ class DashboardService:
         for column in (PropertyVisit.agent_id, PropertyVisit.companion_agent_id):
             for agent_id, when in (
                 self.db.query(column, func.max(PropertyVisit.created_at))
-                .filter(PropertyVisit.company_id == self.company_id, column.in_(agent_ids))
+                .filter(column.in_(agent_ids))
                 .group_by(column)
             ):
                 keep(agent_id, when)

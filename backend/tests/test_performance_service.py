@@ -288,7 +288,9 @@ def test_metricas_aisladas_por_empresa(ctx):
     assert (m_moyza["captaciones_crm"], m_moyza["captaciones_venta"]) == (1, 1)
     assert (m_moyza["bajadas"], m_moyza["bajadas_venta"]) == (1, 1)
     assert (m_moyza["cierres"], m_moyza["cierres_venta"], m_moyza["contactos_venta"]) == (1, 1, 1)
-    assert m_moyza["hojas_visita"] == 0
+    # Hojas de visita es por agente: su visita registrada en MOES cuenta también
+    # en MOYZA (PLAN_HOJAS_VISITA_POR_AGENTE.md, D1)
+    assert m_moyza["hojas_visita"] == 1
 
     assert (m_moes["captaciones_crm"], m_moes["captaciones_alquiler"]) == (1, 1)
     assert m_moes["hojas_visita"] == 1
@@ -414,3 +416,87 @@ def test_evolucion_anual_snapshot_y_vivo(ctx):
     # Solo captaciones tiene objetivo: 6 / 12
     assert agent["completion"] == 50
     assert data["indicators"] == {"captaciones_crm": "Captaciones CRM", "cierres": "Cierres", "bajadas": "Bajadas"}
+
+
+# ---------------------------------------------------------------------------
+# Hojas de visita por agente, de cualquier empresa (PLAN_HOJAS_VISITA_POR_AGENTE.md)
+# ---------------------------------------------------------------------------
+
+def test_congelar_hojas_de_visita_por_agente_y_suma_una_vez(ctx):
+    """D1-D2: la visita registrada en MOES cuenta en los dos snapshots del agente
+    (está en las dos empresas) y la suma de empresas la cuenta una vez."""
+    from app.services.performance_report_service import metrics_source
+    from app.services.performance_report_service import sum_company_metrics
+
+    pe = _prop(ctx, ctx.moes, "Venta", datetime(2025, 3, 10))
+    ctx.db.add(PropertyVisit(property_id=pe.id, company_id=ctx.moes.id, visitor_name="PYTEST",
+                             agent_id=ctx.agent.id, created_at=datetime(2025, 3, 14)))
+    ctx.db.flush()
+
+    PerformanceReportService(ctx.db).freeze_all_for_period("MONTHLY", *MARCH)
+    reports = ctx.db.query(AgentPerformanceReport).filter_by(agent_id=ctx.agent.id).all()
+    assert sorted(r.company_id for r in reports) == sorted([ctx.moyza.id, ctx.moes.id])
+    assert [r.hojas_visita for r in reports] == [1, 1]
+
+    parts = [(svc_cls.report_metrics(r), metrics_source(r)) for r in reports]
+    assert sum_company_metrics(parts)["hojas_visita"] == 1
+    # El resto se sigue sumando: una captación en MOES
+    assert sum_company_metrics(parts)["captaciones_crm"] == 1
+
+
+def test_refresh_visits_snapshot_semana_mes_y_anio_de_cualquier_empresa(ctx):
+    """D5: al cambiar los agentes o borrar la visita se recalculan las hojas de
+    visita congeladas que contienen su fecha, en todas las empresas del agente
+    y en semana, mes y año; un período sin congelar no se toca."""
+    other = Agent(name="PYTEST-PERF OTRO", email="pytest.perf.otro@example.com")
+    other.companies.append(ctx.moyza)
+    ctx.db.add(other)
+    ctx.db.flush()
+
+    created_at = datetime(2025, 3, 14, 12)
+    visit = PropertyVisit(company_id=ctx.moes.id, visitor_name="PYTEST", agent_id=other.id,
+                          external_address="Calle PYTEST 1", external_city="Jaén", created_at=created_at)
+    ctx.db.add(visit)
+    ctx.db.flush()
+
+    svc = PerformanceReportService(ctx.db)
+    reports = []
+    for company in (ctx.moyza, ctx.moes):
+        for period_type in (PeriodType.WEEKLY, PeriodType.MONTHLY, PeriodType.YEARLY):
+            start = svc.normalize_start(period_type, created_at)
+            _, end = svc.period_bounds(period_type, start)
+            reports.append(AgentPerformanceReport(
+                agent_id=ctx.agent.id, company_id=company.id, period_type=period_type,
+                period_start=start, period_end=end, hojas_visita=0, cierres=2,
+                admin_notes="PYTEST", is_locked=True, locked_at=datetime(2026, 1, 1),
+            ))
+    # Abril congelado (no contiene la visita) y marzo sin congelar en otro agente
+    april = AgentPerformanceReport(agent_id=ctx.agent.id, company_id=ctx.moyza.id, period_type=PeriodType.MONTHLY,
+                                   period_start=datetime(2025, 4, 1), period_end=datetime(2025, 4, 30, 23, 59, 59),
+                                   hojas_visita=7, is_locked=True)
+    unlocked = AgentPerformanceReport(agent_id=other.id, company_id=ctx.moyza.id, period_type=PeriodType.MONTHLY,
+                                      period_start=MARCH[0], period_end=MARCH[1], hojas_visita=0, is_locked=False)
+    ctx.db.add_all(reports + [april, unlocked])
+    ctx.db.flush()
+
+    # El agente entra de acompañante
+    visit.companion_agent_id = ctx.agent.id
+    ctx.db.flush()
+    touched = svc.refresh_visits_snapshot([other.id, None, ctx.agent.id], created_at)
+    assert {r.id for r in touched} == {r.id for r in reports}
+    for report in reports:
+        ctx.db.refresh(report)
+        assert (report.hojas_visita, report.cierres, report.admin_notes) == (1, 2, "PYTEST")
+        assert report.locked_at == datetime(2026, 1, 1)
+    ctx.db.refresh(april)
+    ctx.db.refresh(unlocked)
+    assert april.hojas_visita == 7 and unlocked.hojas_visita == 0
+
+    # Se borra la visita
+    ctx.db.delete(visit)
+    ctx.db.flush()
+    svc.refresh_visits_snapshot([other.id, ctx.agent.id], created_at)
+    for report in reports:
+        ctx.db.refresh(report)
+        assert report.hojas_visita == 0
+    assert svc.refresh_visits_snapshot([], created_at) == []

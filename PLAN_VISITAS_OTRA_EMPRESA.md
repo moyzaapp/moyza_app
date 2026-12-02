@@ -115,6 +115,11 @@ unificada (el selector y el listado ya son de "todas mis empresas"). Un commit p
   `PropertyVisit.company_id`, regla y distintivo de la lupa, logs de envío de la ficha por la
   empresa de la visita, MULTIEMPRESA_MOYZA_MOES.md §1, §2, §6, §16 y §22, tests de ruta.
 
+**Nota (2026-12-02):** la métrica «Hojas de visita» por agente ya no filtra por la empresa de la
+visita: cuenta todas las visitas en las que participó, de cualquier empresa, y los snapshots
+congelados se recalcularon (migración `u7v8w9x0y1z2`). El KPI de equipo del Inicio sigue siendo
+por empresa de la visita. Ver PLAN_HOJAS_VISITA_POR_AGENTE.md.
+
 ### 6.1 Decisiones de implementación (donde el plan no era explícito)
 
 - **Empresa preseleccionada** en el select "Empresa de la visita" (agente en dos empresas):

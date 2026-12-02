@@ -12,7 +12,10 @@
   - Cierres: registros manuales del admin (fecha sin hora, operación,
     propiedad opcional y nota). PLAN_CIERRES_MANUALES_Y_DIRECCIONES.md §2.1.
   - Hojas de visita: las de una propiedad externa (fuera del inventario)
-    llevan el distintivo "Propiedad externa" y no enlazan.
+    llevan el distintivo "Propiedad externa" y no enlazan. Son por agente, de
+    cualquier empresa (PLAN_HOJAS_VISITA_POR_AGENTE.md, D6): las registradas
+    en otra empresa llevan "Registrada en" + su distintivo y solo enlazan si la
+    empresa activa puede abrirlas (`visit_visible`: la propiedad es suya).
   - Contactos: alertas del agente de cualquier empresa
     (PLAN_LISTAS_AGENTES_POR_EMPRESA.md §3-2); las de otra empresa llevan su
     distintivo y no enlazan (no se abren desde la empresa activa).
@@ -40,9 +43,10 @@
   {% if r.property_id and r.property_company %}
   {# Hojas de visita (PLAN_VISITAS_OTRA_EMPRESA.md) o contactos de una propiedad de otra
      empresa: su ficha no se abre desde esta empresa; distintivo de su empresa (no se
-     repite si es la misma que ya marca la alerta) #}
+     repite si es la misma que ya marca la alerta o la visita) #}
   <span class="font-medium text-gray-900">{{ r.property_title or ('Propiedad #' ~ r.property_id) }}</span>
-  {% if not r.alert_company or r.alert_company.id != r.property_company.id %}
+  {% set owner_company = r.alert_company or r.visit_company %}
+  {% if not owner_company or owner_company.id != r.property_company.id %}
   <span class="block mt-1">{{ ui.company_badge(r.property_company, extra="whitespace-nowrap") }}</span>
   {% endif %}
   {% set meta = [r.property_ref if r.property_ref != r.property_title else none, r.property_city] | select | list %}
@@ -146,14 +150,23 @@
     {{ property_cell(r, 'Sin propiedad') }}
     <td class="{{ td }} min-w-[12rem]">{{ r.notes or '–' }}</td>
   {% else %}
-    <td class="{{ td }} font-medium text-gray-900">{{ r.visitor_name }}</td>
+    <td class="{{ td }}">
+      <span class="font-medium text-gray-900">{{ r.visitor_name }}</span>
+      {% if r.visit_company %}
+      {# Visita registrada en otra empresa: cuenta para el agente (PLAN_HOJAS_VISITA_POR_AGENTE.md, D6) #}
+      <span class="block mt-1 text-xs text-gray-500">Registrada en {{ ui.company_badge(r.visit_company, extra="whitespace-nowrap", title="Registrada en " ~ r.visit_company.name) }}</span>
+      {% endif %}
+    </td>
     {{ property_cell(r) }}
     <td class="{{ td }}">
       {{ ui.badge('Principal' if r.role == 'principal' else 'Acompañante', 'blue' if r.role == 'principal' else 'gray') }}
       <span class="block text-xs text-gray-500 mt-1">{{ visit_status_labels.get(r.status, r.status) }}</span>
     </td>
     <td class="{{ td }} whitespace-nowrap">
-      {% if r.has_pdf %}
+      {% if not r.visit_visible %}
+      {# Ni la visita ni la propiedad son de la empresa activa: se consulta desde su empresa #}
+      <span class="text-gray-500">Desde {{ r.visit_company.name }}</span>
+      {% elif r.has_pdf %}
       <a href="/visits/{{ r.visit_id }}/download" class="text-blue-600 hover:text-blue-700 hover:underline" aria-label="Descargar la ficha de la visita de {{ r.visitor_name }} (PDF)">PDF</a>
       {% else %}
       <a href="/visits" class="text-blue-600 hover:text-blue-700 hover:underline" aria-label="Ver la visita de {{ r.visitor_name }} en Visitas">Ver en Visitas</a>

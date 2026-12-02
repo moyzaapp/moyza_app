@@ -39,6 +39,7 @@ from app.core.phone import PhoneValidationError, canonical_phone, phone_from_for
 from app.services.visit_whatsapp_log_service import log_whatsapp_attempt
 from app.services.notification_service import notify_visit_created
 from app.services.notification_service import notify_visit_sheet_failed
+from app.services.performance_report_service import PerformanceReportService
 from app.services.company_scope import (
     scope_active_agents,
     scope_visible_visits,
@@ -333,6 +334,22 @@ def _external_form_options() -> dict:
         "external_business_choices": [(value, value) for value in BusinessType.values()],
         "external_source_choices": [(value, value) for value in ExternalPropertySource.values()],
     }
+
+
+def refresh_visit_snapshots(db: Session, agent_ids, created_at, visit_id: int) -> None:
+    """Recalcula las hojas de visita congeladas de los agentes afectados.
+
+    PLAN_HOJAS_VISITA_POR_AGENTE.md, D5: tras cambiar los agentes de una
+    visita (editar, quitar al acompañante) o borrarla, con los agentes de
+    antes y de después y el `created_at` de la visita. Va después del commit
+    de la visita: si falla, la visita ya está guardada y solo se registra el
+    error (el snapshot se puede revisar en la lupa de Rendimiento).
+    """
+    try:
+        PerformanceReportService(db).refresh_visits_snapshot(agent_ids, created_at)
+    except Exception:
+        db.rollback()
+        logger.exception("Error recalculando las hojas de visita congeladas: visit_id=%s", visit_id)
 
 
 def visit_sheet_filename(visit) -> str:
@@ -1388,6 +1405,7 @@ async def remove_companion(
                 'companion_agent_id': removed_id,
             }
         )
+        refresh_visit_snapshots(db, (visit.agent_id, removed_id), visit.created_at, visit_id)
     except Exception:
         db.rollback()
         logger.exception("Error quitando el acompañante de la visita: visit_id=%s", visit_id)
@@ -1546,6 +1564,9 @@ async def update_visit(
                     'companion_agent_id': companion_agent_id
                 }
             )
+            refresh_visit_snapshots(
+                db, (*previous_agents, agent_id, companion_agent_id), visit.created_at, visit_id
+            )
 
         # Si tenía PDF, regenerarlo automáticamente con los datos actualizados
         if had_pdf:
@@ -1634,9 +1655,14 @@ async def delete_visit(
             os.remove(visit.visit_sheet_filepath)
             logger.info("Archivo PDF eliminado: %s", visit.visit_sheet_filepath)
 
+        # Para recalcular después las hojas de visita congeladas (D5)
+        affected_agents = (visit.agent_id, visit.companion_agent_id)
+        created_at = visit.created_at
+
         db.delete(visit)
         db.commit()
 
+        refresh_visit_snapshots(db, affected_agents, created_at, visit_id)
         set_flash(response, "success", "Visita eliminada correctamente")
     except Exception:
         db.rollback()
