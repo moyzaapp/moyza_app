@@ -220,6 +220,31 @@ def test_hojas_de_visita_por_participacion_y_tendencia(ctx):
     assert visits[-1] == 1 and visits[-2] == 1
 
 
+def test_hojas_de_visita_por_agente_de_cualquier_empresa_y_equipo_por_empresa(ctx):
+    """PLAN_HOJAS_VISITA_POR_AGENTE.md, D3: la visita registrada en MOES con
+    Carlos (solo MOYZA) de acompañante le cuenta en el Inicio de MOYZA (tabla,
+    tendencia y última actividad); el KPI de equipo de MOYZA no la cuenta, el
+    de MOES sí, una vez."""
+    moyza = DashboardService(ctx.db, ctx.moyza.id)
+    moes = DashboardService(ctx.db, ctx.moes.id)
+    week = moyza.period("WEEKLY", "", now=NOW)
+    when = week.start + timedelta(hours=10)
+    moyza_team = moyza._company_visit_count(week.start, week.end)
+    moes_team = moes._company_visit_count(week.start, week.end)
+
+    prop = _prop(ctx, ctx.moes, ctx.laura, title="PYTEST-DASH MOES PROP")
+    _visit(ctx, prop, ctx.laura, when, companion=ctx.carlos)
+
+    assert moyza.team_metrics([ctx.carlos.id], week)[ctx.carlos.id]["hojas_visita"] == 1
+    assert moyza.agent_trend(ctx.carlos, week, now=NOW).series[0].data[-1] == 1
+    assert moyza.last_activity_by_agent([ctx.carlos.id])[ctx.carlos.id] == when
+    assert moyza._company_visit_count(week.start, week.end) == moyza_team
+    assert moes._company_visit_count(week.start, week.end) == moes_team + 1
+    # Laura, en las dos empresas: la vista unificada la cuenta una vez
+    unified = DashboardService(ctx.db, [ctx.moyza.id, ctx.moes.id])
+    assert unified.team_metrics([ctx.laura.id], week)[ctx.laura.id]["hojas_visita"] == 1
+
+
 def test_agenda_proxima_accion_vencida_y_sin_leer(ctx):
     from app.models.alert_follow_up import AlertFollowUp
     from app.models.property_alert import PropertyAlert

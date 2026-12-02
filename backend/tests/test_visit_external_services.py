@@ -198,11 +198,13 @@ def test_hojas_de_visita_cuentan_la_externa(ctx):
 
     moyza = PerformanceReportService(ctx.db, ctx.moyza.id)
     assert moyza.calculate_metrics(ctx.carlos.id, *MARCH)["hojas_visita"] == 1
-    # Acompañante: también cuenta, como en las del inventario
-    assert moyza.calculate_metrics(ctx.laura.id, *MARCH)["hojas_visita"] == 1
+    # Acompañante: también cuenta, como en las del inventario. Por agente, de
+    # cualquier empresa (PLAN_HOJAS_VISITA_POR_AGENTE.md, D1): a Laura le suman
+    # la de MOYZA y la de MOES, en las dos empresas
+    assert moyza.calculate_metrics(ctx.laura.id, *MARCH)["hojas_visita"] == 2
     moes = PerformanceReportService(ctx.db, ctx.moes.id)
-    assert moes.calculate_metrics(ctx.laura.id, *MARCH)["hojas_visita"] == 1
-    assert moes.calculate_metrics(ctx.carlos.id, *MARCH)["hojas_visita"] == 0
+    assert moes.calculate_metrics(ctx.laura.id, *MARCH)["hojas_visita"] == 2
+    assert moes.calculate_metrics(ctx.carlos.id, *MARCH)["hojas_visita"] == 1
 
     # Hojas de visita no tiene desglose por operación (tampoco con externas)
     live = moyza.indicator_live_counts("hojas_visita", ctx.carlos.id, *MARCH)
@@ -232,8 +234,10 @@ def test_inicio_cuenta_y_pinta_la_externa(ctx):
     from app.services.dashboard_service import DashboardService
 
     svc = DashboardService(ctx.db, ctx.moyza.id)
+    moes = DashboardService(ctx.db, ctx.moes.id)
     week = svc.period("WEEKLY", "", now=NOW)
     when = week.start + timedelta(hours=10)
+    moes_team = moes._company_visit_count(week.start, week.end)
     _external(ctx, agent=ctx.carlos, companion=ctx.laura, created_at=when)
 
     metrics = svc.team_metrics([ctx.carlos.id, ctx.laura.id], week)
@@ -241,9 +245,10 @@ def test_inicio_cuenta_y_pinta_la_externa(ctx):
     assert metrics[ctx.laura.id]["hojas_visita"] == 1
     assert svc._company_visit_count(week.start, week.end) >= 1
     assert svc.agent_trend(ctx.carlos, week, now=NOW).series[0].data[-1] == 1
-    # En MOES no cuenta
-    moes = DashboardService(ctx.db, ctx.moes.id)
-    assert moes.team_metrics([ctx.laura.id], week)[ctx.laura.id]["hojas_visita"] == 0
+    # En MOES cuenta por agente (PLAN_HOJAS_VISITA_POR_AGENTE.md, D3), pero no
+    # en el KPI de equipo, que son las visitas registradas en la empresa
+    assert moes.team_metrics([ctx.laura.id], week)[ctx.laura.id]["hojas_visita"] == 1
+    assert moes._company_visit_count(week.start, week.end) == moes_team
 
 
 def test_feed_del_inicio_con_una_externa(ctx):

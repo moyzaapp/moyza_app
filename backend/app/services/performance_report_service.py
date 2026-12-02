@@ -3,16 +3,20 @@
 PLAN_RESULTADOS_COMERCIALES.md. Reglas:
 
 - Las métricas se calculan para una empresa (`company_id`): captaciones y
-  bajadas, de sus propiedades; cierres, de sus registros; hojas de visita, de
-  las visitas registradas en ella. Un agente que está en las dos empresas
-  tiene resultados, objetivos y snapshots separados.
-- Excepción (PLAN_LISTAS_AGENTES_POR_EMPRESA.md §3-2): "contactos" sale de
-  las alertas y es **por agente** (`AGENT_WIDE_INDICATORS`): cuenta las
-  alertas que lleva en cualquier empresa, no solo en la del servicio. Un
-  agente de MOYZA con alertas de MOES las suma en Rendimiento de MOYZA.
+  bajadas, de sus propiedades; cierres, de sus registros. Un agente que está
+  en las dos empresas tiene resultados, objetivos y snapshots separados.
+- Excepciones **por agente**, de cualquier empresa:
+  - "contactos" sale de las alertas (`AGENT_WIDE_INDICATORS`,
+    PLAN_LISTAS_AGENTES_POR_EMPRESA.md §3-2): cuenta las alertas que lleva
+    en cualquier empresa, no solo en la del servicio. Un agente de MOYZA con
+    alertas de MOES las suma en Rendimiento de MOYZA.
+  - "hojas de visita" (PLAN_HOJAS_VISITA_POR_AGENTE.md, D1): todas las
+    visitas en las que participó (principal o acompañante), las registre la
+    empresa que las registre. Si se cambian los agentes de una visita o se
+    borra, `refresh_visits_snapshot` recalcula los snapshots congelados.
 - La vista unificada del agente (PLAN_VISTA_UNIFICADA_AGENTES.md §5-3) suma
-  sus empresas con `sum_company_metrics` (contactos una sola vez) y
-  `sum_targets`.
+  sus empresas con `sum_company_metrics` (contactos y hojas de visita una
+  sola vez) y `sum_targets`.
 - Captaciones, bajadas y cierres se desglosan en venta / alquiler. El tipo
   sale de la propiedad; en cierres, del propio registro. Lo que no es venta
   ni alquiler cuenta en el total ("otros") pero en ningún tipo.
@@ -53,7 +57,6 @@ from app.models.property_price_history import PropertyPriceHistory
 from app.models.property_visit import PropertyVisit
 from app.services.company_scope import scope_active_agents
 from app.services.company_scope import scope_agents
-from app.services.company_scope import scope_visits
 from app.services.company_scope import visits_for_agent
 
 
@@ -72,10 +75,15 @@ BREAKDOWN_KEYS = {
 
 # Indicadores por agente sin filtrar por empresa: salen de las alertas que
 # lleva, de cualquier empresa (PLAN_LISTAS_AGENTES_POR_EMPRESA.md §3-2), y sus
-# claves de métricas. Captaciones y bajadas siguen por empresa de la propiedad,
-# cierres por empresa del cierre y hojas de visita por empresa de la visita.
+# claves de métricas. Captaciones y bajadas siguen por empresa de la propiedad
+# y cierres por empresa del cierre.
 AGENT_WIDE_INDICATORS = ("contactos",)
 AGENT_WIDE_METRIC_KEYS = tuple(key for ind in AGENT_WIDE_INDICATORS for key in BREAKDOWN_KEYS[ind])
+
+# Claves que `sum_company_metrics` toma una sola vez al sumar empresas: las de
+# contactos y las hojas de visita, que también son por agente de cualquier
+# empresa (PLAN_HOJAS_VISITA_POR_AGENTE.md, D1-D2).
+AGENT_WIDE_ONCE_KEYS = AGENT_WIDE_METRIC_KEYS + ("hojas_visita",)
 
 # Origen de las métricas de una empresa para `sum_company_metrics`
 SOURCE_LIVE = "live"                  # calculadas ahora (contactos de cualquier empresa)
@@ -184,14 +192,21 @@ def metrics_source(report) -> str:
 
 def sum_company_metrics(parts) -> dict:
     """Suma de las métricas de un agente en varias empresas sin contar dos
-    veces sus contactos (PLAN_LISTAS_AGENTES_POR_EMPRESA.md §3-2).
+    veces sus contactos (PLAN_LISTAS_AGENTES_POR_EMPRESA.md §3-2) ni sus
+    hojas de visita (PLAN_HOJAS_VISITA_POR_AGENTE.md, D2).
 
     `parts`: [(métricas, origen)] con el origen de `metrics_source`. Todo se
-    suma (`sum_metrics`) salvo `AGENT_WIDE_METRIC_KEYS`, que en vivo y en los
-    snapshots nuevos ya traen las alertas de todas sus empresas en cada
-    parte: se toman una vez (el snapshot congelado si hay, el mayor si hay
-    varios; si no, el vivo). Los snapshots antiguos solo contaban su
-    empresa: si todas las partes son antiguas, se suman como antes.
+    suma (`sum_metrics`) salvo:
+
+    - `AGENT_WIDE_METRIC_KEYS` (contactos), que en vivo y en los snapshots
+      nuevos ya traen las alertas de todas sus empresas en cada parte: se
+      toman una vez (el snapshot congelado si hay, el mayor si hay varios;
+      si no, el vivo). Los snapshots antiguos solo contaban su empresa: si
+      todas las partes son antiguas, se suman como antes.
+    - `hojas_visita`, que se toma una vez **siempre** con el mismo criterio
+      (congelado si hay, el mayor; si no, el vivo), sin mirar
+      `contacts_all_companies`: la migración `u7v8w9x0y1z2` recalculó todos
+      los snapshots congelados con la regla por agente (D4).
     """
     parts = [(m, source) for m, source in parts if m is not None]
     if not parts:
@@ -201,9 +216,14 @@ def sum_company_metrics(parts) -> dict:
         return result
     snapshots = [m for m, source in parts if source == SOURCE_SNAPSHOT]
     live = [m for m, source in parts if source == SOURCE_LIVE]
-    for key in AGENT_WIDE_METRIC_KEYS:
-        if snapshots:
-            result[key] = max((m.get(key) or 0) for m in snapshots)
+    frozen = [m for m, source in parts if source != SOURCE_LIVE]
+    for key in AGENT_WIDE_ONCE_KEYS:
+        if key not in result:
+            continue
+        # Hojas de visita: cualquier snapshot congelado ya es por agente
+        candidates = frozen if key == "hojas_visita" else snapshots
+        if candidates:
+            result[key] = max((m.get(key) or 0) for m in candidates)
         elif live:
             result[key] = live[0].get(key) or 0
     return result
@@ -543,13 +563,19 @@ class PerformanceReportService:
         return query
 
     def _visits_query(self, query, agent_id: int, period_start: datetime, period_end: datetime):
-        """Visitas en las que participó el agente (principal o acompañante)
-        registradas en la empresa (`PropertyVisit.company_id`), a propiedades
-        de cualquier empresa (PLAN_VISITAS_OTRA_EMPRESA.md §2) o externas
-        (`property_id` NULL: sin join con la propiedad, cuentan igual); el
-        captador que no estuvo no suma."""
+        """Visitas en las que participó el agente (principal o acompañante),
+        registradas en **cualquier empresa** (PLAN_HOJAS_VISITA_POR_AGENTE.md,
+        D1: como los contactos, no se filtra por `PropertyVisit.company_id`),
+        a propiedades de cualquier empresa (PLAN_VISITAS_OTRA_EMPRESA.md §2) o
+        externas (`property_id` NULL: sin join con la propiedad, cuentan
+        igual); el captador que no estuvo no suma.
+
+        No depende de la empresa del servicio: `refresh_visits_snapshot` la
+        usa sin empresa. Mismo rango (`>=` y `<=`) que la migración
+        `u7v8w9x0y1z2`, que recalculó con ella los snapshots congelados.
+        """
         return (
-            scope_visits(visits_for_agent(query, agent_id), self._require_company())
+            visits_for_agent(query, agent_id)
             .filter(
                 PropertyVisit.created_at >= period_start,
                 PropertyVisit.created_at <= period_end,
@@ -603,7 +629,8 @@ class PerformanceReportService:
         period_start: datetime,
         period_end: datetime,
     ) -> dict:
-        """Métricas del agente en la empresa del servicio y el rango dado."""
+        """Métricas del agente en la empresa del servicio y el rango dado
+        (contactos y hojas de visita, de cualquier empresa)."""
         self._require_company()
 
         counts = {
@@ -738,7 +765,8 @@ class PerformanceReportService:
         if indicator == "hojas_visita":
             query = self._visits_query(
                 self.db.query(PropertyVisit).options(
-                    joinedload(PropertyVisit.property).joinedload(Property.company)
+                    joinedload(PropertyVisit.property).joinedload(Property.company),
+                    joinedload(PropertyVisit.company),
                 ),
                 agent_id, period_start, period_end,
             )
@@ -797,6 +825,7 @@ class PerformanceReportService:
     def _row_dict(self, indicator: str, row, agent_id: int) -> dict:
         if indicator == "hojas_visita":
             visit = row
+            foreign_visit = visit.company_id != self.company_id
             return {
                 "id": visit.id,
                 "date": visit.created_at,
@@ -805,6 +834,16 @@ class PerformanceReportService:
                 "role": "principal" if visit.agent_id == agent_id else "acompañante",
                 "status": visit.visit_status,
                 "has_pdf": bool(visit.visit_sheet_filepath),
+                # Empresa en la que se registró la visita (CSV) y distintivo si
+                # no es la del servicio: las hojas de visita son por agente, de
+                # cualquier empresa (PLAN_HOJAS_VISITA_POR_AGENTE.md, D6)
+                "company_name": visit.company.name if visit.company is not None else "",
+                "visit_company": visit.company if foreign_visit else None,
+                # La empresa del servicio la abre si es suya o si la propiedad
+                # es suya (misma regla que `visible_visit_clause`)
+                "visit_visible": not foreign_visit or (
+                    visit.property is not None and visit.property.company_id == self.company_id
+                ),
                 **self._property_fields(visit.property),
                 # Propiedad de otra empresa: distintivo y sin enlace a su ficha
                 # (PLAN_VISITAS_OTRA_EMPRESA.md §2)
@@ -890,8 +929,9 @@ class PerformanceReportService:
     ) -> list:
         """Registros que componen el número del indicador, del más reciente al más antiguo.
 
-        Misma regla que `calculate_metrics` (empresa del servicio, agente y
-        rango): sin límite, `len(filas) == metric_value(calculate_metrics(), indicador)`.
+        Misma regla que `calculate_metrics` (empresa del servicio o, en
+        contactos y hojas de visita, cualquier empresa; agente y rango): sin
+        límite, `len(filas) == metric_value(calculate_metrics(), indicador)`.
         `limit=None` devuelve todas (CSV). Cada fila es un dict con lo que pinta
         el panel; `kind` es 'venta', 'alquiler' u 'otros' (no en hojas de visita).
         """
@@ -994,7 +1034,9 @@ class PerformanceReportService:
         if indicator == "hojas_visita":
             return (
                 f"{label} = visitas realizadas por {name} como principal o acompañante, "
-                f"registradas en {brand}, a propiedades de cualquier empresa, creadas {dates}."
+                f"registradas en cualquier empresa, a propiedades de cualquier empresa, "
+                f"creadas {dates}. Las registradas fuera de {brand} cuentan también aquí "
+                f"y llevan su distintivo."
             )
         raise ValueError(f"Indicador desconocido: {indicator}")
 
@@ -1236,6 +1278,48 @@ class PerformanceReportService:
         if touched:
             self.db.commit()
         return touched
+
+    def refresh_visits_snapshot(self, agent_ids, created_at: datetime) -> list:
+        """Recalcula `hojas_visita` de los snapshots congelados que contienen `created_at`.
+
+        PLAN_HOJAS_VISITA_POR_AGENTE.md, D5: se llama tras cambiar los agentes
+        de una visita (editar, quitar al acompañante) o borrarla, con los
+        agentes de antes y de después. Las hojas de visita son por agente, de
+        cualquier empresa, así que se recalculan los snapshots de esos agentes
+        en **todas** sus empresas (no necesita `company_id`) y de cualquier
+        tipo de período (semana, mes, año) cuyo `[period_start, period_end]`
+        contenga la fecha de la visita. Solo cambia `hojas_visita` (y
+        `updated_at`); notas, el resto de métricas y `locked_at` se
+        conservan. Devuelve los snapshots tocados.
+        """
+        agent_ids = sorted({agent_id for agent_id in agent_ids if agent_id is not None})
+        if not agent_ids or created_at is None:
+            return []
+        reports = (
+            self.db.query(AgentPerformanceReport)
+            .filter(
+                AgentPerformanceReport.agent_id.in_(agent_ids),
+                AgentPerformanceReport.is_locked.is_(True),
+                AgentPerformanceReport.period_start <= created_at,
+                AgentPerformanceReport.period_end >= created_at,
+            )
+            .order_by(AgentPerformanceReport.id)
+            .all()
+        )
+        # Un agente en dos empresas tiene un snapshot por empresa con el mismo
+        # número: se cuenta una vez por agente y período
+        counts = {}
+        for report in reports:
+            key = (report.agent_id, report.period_start, report.period_end)
+            if key not in counts:
+                counts[key] = self._visits_query(
+                    self.db.query(PropertyVisit), report.agent_id, report.period_start, report.period_end
+                ).count()
+            report.hojas_visita = counts[key]
+            report.updated_at = datetime.utcnow()
+        if reports:
+            self.db.commit()
+        return reports
 
     # ------------------------------------------------------------------
     # Objetivos

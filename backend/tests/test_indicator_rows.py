@@ -199,7 +199,8 @@ def _seed(c):
     _closing(c, IN.date(), "Venta", prop=moes, company=c.moes)
     _closing(c, IN.date(), "Alquiler", prop=ajena, agent=c.other)
 
-    # Visitas: principal, acompañante; MOES, otro agente y fuera de período no cuentan
+    # Visitas: principal, acompañante y la registrada en MOES (por agente, de cualquier
+    # empresa: PLAN_HOJAS_VISITA_POR_AGENTE.md); otro agente y fuera de período no cuentan
     _visit(c, venta, IN, agent=c.agent)
     _visit(c, alquiler, IN, agent=c.other, companion=c.agent)
     _visit(c, moes, IN, agent=c.agent)
@@ -215,8 +216,13 @@ EXPECTED_MOYZA = {
     # cualquier empresa (PLAN_LISTAS_AGENTES_POR_EMPRESA.md §3-2); el sin tipo no suma
     "contactos": 4,
     "cierres": 3,           # cierres manuales: 2 venta (días 1 y 10), 1 alquiler (día 31)
-    "hojas_visita": 2,
+    # principal y acompañante en MOYZA y la registrada en MOES: hojas de visita
+    # por agente, de cualquier empresa (PLAN_HOJAS_VISITA_POR_AGENTE.md, D1)
+    "hojas_visita": 3,
 }
+
+# Indicadores por agente, de cualquier empresa: en MOES valen lo mismo que en MOYZA
+AGENT_WIDE = ("contactos", "hojas_visita")
 
 
 @pytest.mark.parametrize("indicator", RESULT_METRICS)
@@ -244,9 +250,10 @@ def test_otra_empresa_y_otro_agente(ctx, indicator):
     moes = PerformanceReportService(ctx.db, ctx.moes.id)
     moes_value = moes.metric_value(moes.calculate_metrics(ctx.agent.id, *MARCH), indicator)
     assert len(moes.indicator_rows(indicator, ctx.agent.id, *MARCH, limit=None)) == moes_value
-    # Cada indicador tiene exactamente un registro de Laura en MOES; contactos es
-    # por agente y cuenta sus alertas de cualquier empresa (§3-2 del plan de listas)
-    assert moes_value == (EXPECTED_MOYZA["contactos"] if indicator == "contactos" else 1)
+    # Cada indicador tiene exactamente un registro de Laura en MOES; contactos y
+    # hojas de visita son por agente y cuentan lo de cualquier empresa (§3-2 del
+    # plan de listas, PLAN_HOJAS_VISITA_POR_AGENTE.md)
+    assert moes_value == (EXPECTED_MOYZA[indicator] if indicator in AGENT_WIDE else 1)
 
     moyza = PerformanceReportService(ctx.db, ctx.moyza.id)
     other_value = moyza.metric_value(moyza.calculate_metrics(ctx.other.id, *MARCH), indicator)
@@ -288,7 +295,14 @@ def test_contenido_de_las_filas(ctx):
     assert "buyer_name" not in closings[0]
 
     visits = svc.indicator_rows("hojas_visita", ctx.agent.id, *MARCH)
-    assert sorted(r["role"] for r in visits) == ["acompañante", "principal"]
+    assert sorted(r["role"] for r in visits) == ["acompañante", "principal", "principal"]
+    # La registrada en MOES lleva su empresa (D6); las de MOYZA, no
+    assert sorted(r["company_name"] for r in visits) == ["MOES PREMIUM", "MOYZA", "MOYZA"]
+    foreign = [r for r in visits if r["visit_company"] is not None]
+    assert [r["visit_company"].id for r in foreign] == [ctx.moes.id]
+    # MOYZA no la abre: ni la visita ni la propiedad son suyas
+    assert foreign[0]["visit_visible"] is False
+    assert all(r["visit_visible"] for r in visits if r["visit_company"] is None)
 
 
 def test_frase_de_la_regla(ctx):

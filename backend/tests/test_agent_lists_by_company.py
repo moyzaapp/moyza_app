@@ -304,6 +304,27 @@ def test_sum_company_metrics_unitario():
     assert sum_company_metrics([(m(7), SOURCE_LIVE)]) == m(7)
 
 
+def test_sum_company_metrics_hojas_de_visita_una_vez():
+    """PLAN_HOJAS_VISITA_POR_AGENTE.md, D2: las hojas de visita son por agente
+    en cada parte y se toman una vez, también con snapshots antiguos (la
+    migración u7v8w9x0y1z2 los recalculó con la regla por agente)."""
+    from app.services.performance_report_service import SOURCE_LIVE
+    from app.services.performance_report_service import SOURCE_SNAPSHOT
+    from app.services.performance_report_service import SOURCE_SNAPSHOT_COMPANY
+    from app.services.performance_report_service import sum_company_metrics
+
+    def m(hojas, captaciones=1):
+        return {"contactos_venta": 0, "contactos_alquiler": 0, "captaciones_crm": captaciones,
+                "hojas_visita": hojas}
+
+    assert sum_company_metrics([(m(3), SOURCE_LIVE), (m(3), SOURCE_LIVE)]) == m(3, 2)
+    assert sum_company_metrics([(m(2), SOURCE_SNAPSHOT), (m(2), SOURCE_SNAPSHOT)])["hojas_visita"] == 2
+    assert sum_company_metrics([(m(2), SOURCE_SNAPSHOT_COMPANY), (m(2), SOURCE_SNAPSHOT_COMPANY)])["hojas_visita"] == 2
+    # Congelado manda sobre el vivo; el mayor si hay varios
+    assert sum_company_metrics([(m(4), SOURCE_SNAPSHOT_COMPANY), (m(5), SOURCE_LIVE)])["hojas_visita"] == 4
+    assert sum_company_metrics([(m(1), SOURCE_SNAPSHOT), (m(3), SOURCE_SNAPSHOT_COMPANY)])["hojas_visita"] == 3
+
+
 def test_congelar_marca_la_regla_nueva(ctx):
     from app.services.performance_report_service import PerformanceReportService
 

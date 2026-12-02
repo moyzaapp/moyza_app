@@ -11,7 +11,9 @@ fase E de PLAN_VISTA_UNIFICADA_AGENTES.md).
 - Ficha PDF y vista previa con la marca de la visita y la línea "Inmueble
   comercializado por {empresa de la propiedad}".
 - La empresa de la propiedad la ve en solo lectura (ficha de la propiedad y
-  /visits); cuenta en "Hojas de visita" de la empresa de la visita.
+  /visits). "Hojas de visita" es por agente, de cualquier empresa
+  (PLAN_HOJAS_VISITA_POR_AGENTE.md): cuenta a cada agente que participó, y
+  los snapshots congelados se recalculan al cambiar los agentes o borrarla.
 - El admin con selector, sin cambios.
 
 Contra la base de datos real en una transacción que se deshace al terminar
@@ -20,6 +22,7 @@ Contra la base de datos real en una transacción que se deshace al terminar
     docker exec moyza_backend python -m pytest tests/test_visits_cross_company.py -q
 """
 import asyncio
+from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
@@ -406,23 +409,59 @@ def test_aviso_de_ficha_firmada_en_la_empresa_de_la_visita(ctx, cross_visit):
 # Métrica "Hojas de visita" (fase D)
 # ---------------------------------------------------------------------------
 
-def test_cuenta_en_hojas_de_visita_de_la_empresa_de_la_visita(ctx, cross_visit):
+def test_cuenta_en_hojas_de_visita_de_cada_agente_en_cualquier_empresa(ctx, cross_visit):
+    """PLAN_HOJAS_VISITA_POR_AGENTE.md, D1-D3: la visita de Mia (MOYZA) con Teo
+    (solo MOES) de acompañante suma 1 a cada uno, el servicio sea de la empresa
+    que sea; el KPI de equipo sigue siendo de la empresa de la visita."""
     from datetime import datetime, timedelta
     from app.services.dashboard_service import DashboardService
     from app.services.performance_report_service import PerformanceReportService
 
+    cross_visit.companion_agent_id = ctx.teo.id
+    ctx.db.flush()
     start, end = datetime.utcnow() - timedelta(days=1), datetime.utcnow() + timedelta(days=1)
 
-    def hojas(company):
-        return PerformanceReportService(ctx.db, company.id).calculate_metrics(ctx.mia.id, start, end)["hojas_visita"]
+    def hojas(company, agent):
+        return PerformanceReportService(ctx.db, company.id).calculate_metrics(agent.id, start, end)["hojas_visita"]
 
-    assert hojas(ctx.moyza) == 1 and hojas(ctx.moes) == 0
-    # El Inicio y el equipo, con el mismo criterio
+    assert hojas(ctx.moyza, ctx.mia) == 1
+    assert hojas(ctx.moes, ctx.teo) == 1
+    # Por agente: no depende de la empresa del servicio
+    assert hojas(ctx.moes, ctx.mia) == 1 and hojas(ctx.moyza, ctx.teo) == 1
+    # El Inicio por agente, con el mismo criterio
     assert DashboardService(ctx.db, ctx.moyza.id)._visit_counts([ctx.mia.id], start, end) == {ctx.mia.id: 1}
-    assert DashboardService(ctx.db, ctx.moes.id)._visit_counts([ctx.mia.id], start, end) == {}
-    assert DashboardService(ctx.db, ctx.moyza.id)._company_visit_count(start, end) >= 1
-    weekly = DashboardService(ctx.db, ctx.moyza.id)._weekly_visits([ctx.mia.id], start, end)
+    assert DashboardService(ctx.db, ctx.moes.id)._visit_counts([ctx.teo.id], start, end) == {ctx.teo.id: 1}
+    weekly = DashboardService(ctx.db, ctx.moes.id)._weekly_visits([ctx.teo.id], start, end)
     assert sum(weekly.values()) == 1
+    last = DashboardService(ctx.db, ctx.moes.id).last_activity_by_agent([ctx.teo.id])
+    assert last[ctx.teo.id] == cross_visit.created_at
+    # El KPI de equipo: visitas registradas en la empresa, cada una una vez
+    moyza_team = DashboardService(ctx.db, ctx.moyza.id)._company_visit_count(start, end)
+    moes_team = DashboardService(ctx.db, ctx.moes.id)._company_visit_count(start, end)
+    cross_visit.company_id = ctx.moes.id
+    ctx.db.flush()
+    assert DashboardService(ctx.db, ctx.moyza.id)._company_visit_count(start, end) == moyza_team - 1
+    assert DashboardService(ctx.db, ctx.moes.id)._company_visit_count(start, end) == moes_team + 1
+
+
+def test_vista_unificada_cuenta_la_visita_una_vez(ctx, cross_visit):
+    """D2: Vera (MOYZA y MOES) de acompañante suma 1 en cada empresa y 1 en la suma."""
+    from datetime import datetime, timedelta
+    from app.services.dashboard_service import DashboardService
+    from app.services.performance_report_service import PerformanceReportService
+
+    cross_visit.companion_agent_id = ctx.vera.id
+    ctx.db.flush()
+    now = datetime.utcnow()
+    period = DashboardService.period("WEEKLY", now=now)
+
+    for company in (ctx.moyza, ctx.moes):
+        metrics = PerformanceReportService(ctx.db, company.id).calculate_metrics(ctx.vera.id, period.start, period.end)
+        assert metrics["hojas_visita"] == 1
+    unified = DashboardService(ctx.db, [ctx.moyza.id, ctx.moes.id])
+    assert unified.team_metrics([ctx.vera.id], period)[ctx.vera.id]["hojas_visita"] == 1
+    trend = unified.agent_trend(ctx.vera, period, now=now)
+    assert trend.series[0].key == "hojas_visita" and sum(trend.series[0].data) == 1
 
 
 def test_lupa_con_la_regla_y_el_distintivo(ctx, cross_visit):
@@ -434,9 +473,46 @@ def test_lupa_con_la_regla_y_el_distintivo(ctx, cross_visit):
     rows = svc.indicator_rows("hojas_visita", ctx.mia.id, start, end)
     assert [r["visit_id"] for r in rows] == [cross_visit.id]
     assert rows[0]["property_company"].id == ctx.moes.id
+    # Registrada en la empresa activa: sin distintivo de la visita
+    assert rows[0]["visit_company"] is None and rows[0]["visit_visible"] is True
+    assert rows[0]["company_name"] == "MOYZA"
     text = svc.indicator_rule_text("hojas_visita", ctx.mia, start, end, ctx.moyza)
-    assert "visitas realizadas por PYTEST-CRUZ MIA como principal o acompañante, registradas en MOYZA, " \
-           "a propiedades de cualquier empresa" in text
+    assert "visitas realizadas por PYTEST-CRUZ MIA como principal o acompañante, registradas en cualquier " \
+           "empresa, a propiedades de cualquier empresa" in text
+    assert "Las registradas fuera de MOYZA cuentan también aquí" in text
+
+
+def test_lupa_de_la_otra_empresa_con_la_visita_registrada_fuera(ctx, cross_visit):
+    """D6: en MOES, la visita registrada en MOYZA sale en la lupa de Teo con
+    `visit_company`; si la propiedad es de MOES, MOES puede abrirla; si no, no."""
+    from datetime import datetime, timedelta
+    from app.services.performance_report_service import PerformanceReportService
+    from app.web.routes.commercial_results import METRIC_CSV_COLUMNS
+
+    cross_visit.companion_agent_id = ctx.teo.id
+    ctx.db.flush()
+    start, end = datetime.utcnow() - timedelta(days=1), datetime.utcnow() + timedelta(days=1)
+    svc = PerformanceReportService(ctx.db, ctx.moes.id)
+
+    [row] = svc.indicator_rows("hojas_visita", ctx.teo.id, start, end, limit=None)
+    assert row["role"] == "acompañante"
+    assert row["visit_company"].id == ctx.moyza.id
+    assert row["property_company"] is None          # la propiedad es de MOES
+    assert row["visit_visible"] is True             # MOES la ve: la propiedad es suya
+    assert len(svc.indicator_rows("hojas_visita", ctx.teo.id, start, end, limit=None)) == \
+        svc.calculate_metrics(ctx.teo.id, start, end)["hojas_visita"]
+
+    # Visita de MOYZA a una propiedad de MOYZA: MOES no la abre
+    cross_visit.property_id = ctx.props.moyza.id
+    ctx.db.flush()
+    ctx.db.expire(cross_visit)
+    [row] = svc.indicator_rows("hojas_visita", ctx.teo.id, start, end, limit=None)
+    assert row["visit_company"].id == ctx.moyza.id
+    assert row["property_company"].id == ctx.moyza.id
+    assert row["visit_visible"] is False
+    csv = {header: value(row) for header, value in METRIC_CSV_COLUMNS["hojas_visita"]}
+    assert csv["Empresa"] == "MOYZA"
+    assert csv["Participación"] == "Acompañante"
 
 
 def test_lupa_pinta_el_distintivo_sin_enlace_a_la_ficha(ctx, cross_visit):
@@ -449,6 +525,28 @@ def test_lupa_pinta_el_distintivo_sin_enlace_a_la_ficha(ctx, cross_visit):
     assert 'title="Propiedad de MOES PREMIUM"' in html
     assert f'href="/properties/{ctx.props.moes.id}"' not in html
     assert "a propiedades de cualquier empresa" in html
+    assert "Registrada en" not in html
+
+
+def test_lupa_pinta_la_visita_registrada_en_otra_empresa(ctx, cross_visit):
+    """D6: en la lupa de MOES, la visita de MOYZA lleva «Registrada en» + MOYZA;
+    sin enlace a la ficha cuando MOES no puede abrirla."""
+    from app.web.routes.commercial_results import metric_detail
+
+    cross_visit.companion_agent_id = ctx.teo.id
+    cross_visit.property_id = ctx.props.moyza.id
+    cross_visit.visit_sheet_filepath = "/no/existe/ficha.pdf"
+    ctx.db.flush()
+    request = _request(ctx, ctx.admin, f"/commercial-results/{ctx.teo.id}/metric/hojas_visita", cookie_company="MOES")
+    response = asyncio.run(metric_detail(ctx.teo.id, "hojas_visita", request, period_type="MONTHLY",
+                                         period_start="", offset=0, output="", db=ctx.db))
+    html = _html(response)
+    assert "PYTEST-CRUZ CLIENTE" in html
+    assert 'title="Registrada en MOYZA"' in html
+    # El distintivo de la propiedad no se repite: es la misma empresa que la visita
+    assert 'title="Propiedad de MOYZA"' not in html
+    assert f'href="/visits/{cross_visit.id}/download"' not in html
+    assert "Desde MOYZA" in html
 
 
 def test_tras_la_firma_vuelve_a_visitas_si_la_ficha_no_se_abre(ctx, cross_visit):
@@ -465,3 +563,117 @@ def test_tras_la_firma_vuelve_a_visitas_si_la_ficha_no_se_abre(ctx, cross_visit)
     # Visita ya procesada: de la vista previa, a Visitas (no a una ficha que no se abre)
     response = asyncio.run(preview_visit(cross_visit.id, _request(ctx, ctx.users.mia, "/visits/preview"), db=ctx.db))
     assert response.headers["location"] == "/visits"
+
+
+# ---------------------------------------------------------------------------
+# Snapshots congelados al cambiar los agentes o borrar la visita
+# (PLAN_HOJAS_VISITA_POR_AGENTE.md, D5)
+# ---------------------------------------------------------------------------
+
+JUNE = (datetime(2025, 6, 1), datetime(2025, 6, 30, 23, 59, 59))
+
+
+@pytest.fixture
+def frozen_june(ctx, cross_visit):
+    """La visita de Mia, creada en junio de 2025, con el mes congelado para Mia
+    (MOYZA), Teo (MOES) y Vera (MOYZA y MOES) con los valores de entonces."""
+    from app.core.constants import PeriodType
+    from app.models.agent_performance_report import AgentPerformanceReport
+
+    cross_visit.created_at = datetime(2025, 6, 30, 23, 59, 59)   # último segundo del mes
+    cross_visit.visit_status = "draft"
+    reports = {}
+    for key, agent, company, hojas in (
+        ("mia", ctx.mia, ctx.moyza, 1), ("teo", ctx.teo, ctx.moes, 0),
+        ("vera_moyza", ctx.vera, ctx.moyza, 0), ("vera_moes", ctx.vera, ctx.moes, 0),
+    ):
+        reports[key] = AgentPerformanceReport(
+            agent_id=agent.id, company_id=company.id, period_type=PeriodType.MONTHLY,
+            period_start=JUNE[0], period_end=JUNE[1], hojas_visita=hojas, cierres=3,
+            admin_notes="PYTEST nota", is_locked=True, locked_at=datetime(2025, 7, 1),
+            contacts_all_companies=True,
+        )
+    ctx.db.add_all(reports.values())
+    ctx.db.flush()
+    return SimpleNamespace(**reports)
+
+
+def _hojas(ctx, *reports):
+    for report in reports:
+        ctx.db.refresh(report)
+    return [report.hojas_visita for report in reports]
+
+
+def _update_agents(ctx, user, visit, companion=None):
+    from app.web.routes.visits import update_visit
+    form = {"visitor_name": "PYTEST-CRUZ CLIENTE", "phone_country_code": "34", "phone_number": "600000002",
+            "purchase_fees": "2500", "notes": "nota", "agent_id": str(visit.agent_id),
+            **({"visit_mode": "acompanado", "companion_agent_id": str(companion.id)} if companion else {})}
+    request = _request(ctx, user, f"/visits/update/{visit.id}", "POST", form=form)
+    return asyncio.run(update_visit(visit.id, request, db=ctx.db))
+
+
+def test_refresh_visits_snapshot_recalcula_solo_hojas_de_visita(ctx, frozen_june):
+    from app.services.performance_report_service import PerformanceReportService
+
+    visit = _visit(ctx, "PYTEST-CRUZ CLIENTE")
+    visit.companion_agent_id = ctx.teo.id
+    ctx.db.flush()
+    touched = PerformanceReportService(ctx.db).refresh_visits_snapshot(
+        [ctx.mia.id, None, ctx.teo.id], visit.created_at
+    )
+    assert {r.id for r in touched} == {frozen_june.mia.id, frozen_june.teo.id}
+    assert _hojas(ctx, frozen_june.mia, frozen_june.teo) == [1, 1]
+    # Notas, resto de métricas y fecha de congelado, intactos
+    assert frozen_june.teo.cierres == 3 and frozen_june.teo.admin_notes == "PYTEST nota"
+    assert frozen_june.teo.locked_at == datetime(2025, 7, 1) and frozen_june.teo.is_locked
+    # Otra fecha: ningún snapshot que la contenga
+    assert PerformanceReportService(ctx.db).refresh_visits_snapshot([ctx.teo.id], datetime(2025, 7, 1)) == []
+
+
+def test_editar_el_acompanante_recalcula_los_snapshots(ctx, frozen_june):
+    visit = _visit(ctx, "PYTEST-CRUZ CLIENTE")
+
+    response = _update_agents(ctx, ctx.users.mia, visit, companion=ctx.teo)
+    assert response.status_code == 302 and _flash(response)["category"] == "success"
+    assert _hojas(ctx, frozen_june.mia, frozen_june.teo) == [1, 1]
+
+    # Cambia el acompañante: Teo deja de sumar; Vera suma 1 en cada empresa
+    response = _update_agents(ctx, ctx.users.mia, visit, companion=ctx.vera)
+    assert _flash(response)["category"] == "success"
+    assert _hojas(ctx, frozen_june.teo, frozen_june.vera_moyza, frozen_june.vera_moes) == [0, 1, 1]
+
+    # La vista unificada de Vera la cuenta una vez
+    from app.services.dashboard_service import DashboardService
+    period = DashboardService.period("MONTHLY", "2025-06-01")
+    unified = DashboardService(ctx.db, [ctx.moyza.id, ctx.moes.id])
+    assert unified.team_metrics([ctx.vera.id], period)[ctx.vera.id]["hojas_visita"] == 1
+
+
+def test_quitar_el_acompanante_recalcula_su_snapshot(ctx, frozen_june):
+    from app.web.routes.visits import remove_companion
+
+    visit = _visit(ctx, "PYTEST-CRUZ CLIENTE")
+    visit.companion_agent_id = ctx.teo.id
+    frozen_june.teo.hojas_visita = 1
+    visit.visit_status = "signed"
+    ctx.db.flush()
+
+    request = _request(ctx, ctx.users.mia, f"/visits/{visit.id}/remove-companion", "POST", form={})
+    response = asyncio.run(remove_companion(visit.id, request, db=ctx.db))
+    assert response.headers["location"] == f"/visits/complete/{visit.id}"
+    assert _hojas(ctx, frozen_june.mia, frozen_june.teo) == [1, 0]
+
+
+def test_borrar_la_visita_recalcula_los_snapshots(ctx, frozen_june):
+    from app.web.routes.visits import delete_visit
+
+    visit = _visit(ctx, "PYTEST-CRUZ CLIENTE")
+    visit.companion_agent_id = ctx.teo.id
+    frozen_june.teo.hojas_visita = 1
+    ctx.db.flush()
+
+    request = _request(ctx, ctx.users.mia, "/visits/delete", "POST", form={"visit_id": visit.id})
+    response = asyncio.run(delete_visit(request, visit_id=visit.id, db=ctx.db))
+    assert _flash(response)["message"] == "Visita eliminada correctamente"
+    assert _hojas(ctx, frozen_june.mia, frozen_june.teo) == [0, 0]

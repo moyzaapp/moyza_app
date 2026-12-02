@@ -5,7 +5,8 @@ Tests de visitas a propiedades de otros agentes y visitas con dos agentes
 - Unitarios (sin base de datos): filtro visits_for_agent, validación de los
   agentes del formulario y agente que firma la ficha.
 - Con base de datos (se omiten si no hay conexión): hojas_visita del informe
-  de desempeño, dentro de una transacción que se deshace al terminar.
+  de desempeño (por agente, de cualquier empresa: PLAN_HOJAS_VISITA_POR_AGENTE.md),
+  dentro de una transacción que se deshace al terminar.
 - Integración contra la app levantada (patrón de test_company_isolation.py,
   se omiten si la app no responde): un agente registra una visita en una
   propiedad ajena y la ven él y el captador. Crea datos en MOES y los borra.
@@ -260,6 +261,43 @@ def test_hojas_visita_cuenta_a_ambos_agentes_y_no_al_captador(db_session):
     assert hojas(principal.id) == 2
     assert hojas(acompanante.id) == 1
     assert hojas(captador.id) == 0
+
+
+def test_hojas_visita_del_acompanante_de_otra_empresa(db_session):
+    """PLAN_HOJAS_VISITA_POR_AGENTE.md, D1: una visita registrada en MOES con
+    un acompañante solo de MOYZA le suma en Rendimiento de MOYZA; el principal
+    suma en MOES. Antes no contaba en ninguna de las dos."""
+    from app.models.company import Company
+    from app.services.performance_report_service import PerformanceReportService
+
+    db = db_session
+    moyza = db.query(Company).filter_by(code="MOYZA").one()
+    moes = db.query(Company).filter_by(code="MOES").one()
+
+    principal = Agent(name="PYTEST-VA PRINCIPAL MOES", email="pytest.va.principal.moes@example.com")
+    principal.companies.append(moes)
+    acompanante = Agent(name="PYTEST-VA ACOMP MOYZA", email="pytest.va.acomp.moyza@example.com")
+    acompanante.companies.append(moyza)
+    db.add_all([principal, acompanante])
+    db.flush()
+    prop = Property(title="PYTEST-VA PROP MOES", company_id=moes.id, agent_id=principal.id)
+    db.add(prop)
+    db.flush()
+    db.add(PropertyVisit(property_id=prop.id, company_id=moes.id, visitor_name="V-CRUZADA",
+                         agent_id=principal.id, companion_agent_id=acompanante.id))
+    db.flush()
+
+    start = datetime.utcnow() - timedelta(days=1)
+    end = datetime.utcnow() + timedelta(days=1)
+
+    def hojas(company, agent):
+        return PerformanceReportService(db, company.id).calculate_metrics(agent.id, start, end)["hojas_visita"]
+
+    assert hojas(moyza, acompanante) == 1
+    assert hojas(moes, principal) == 1
+    # La lupa de MOYZA la lista con la empresa de la visita
+    [row] = PerformanceReportService(db, moyza.id).indicator_rows("hojas_visita", acompanante.id, start, end)
+    assert row["role"] == "acompañante" and row["visit_company"].id == moes.id
 
 
 # ---------------------------------------------------------------------------
