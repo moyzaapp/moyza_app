@@ -202,8 +202,8 @@ _RULES = [
     ("GET", r"/commercial-results/(\d+)/metric/[\w-]+", "Resultados Comerciales", "Consultó el detalle de un indicador"),
     ("POST", r"/commercial-results/(\d+)/targets", "Resultados Comerciales", "Guardó los objetivos de un agente"),
     ("POST", r"/commercial-results/(\d+)/notes", "Resultados Comerciales", "Guardó observaciones para un agente"),
-    ("POST", r"/commercial-results/closings", "Resultados Comerciales", "Registró un cierre"),
-    ("POST", r"/commercial-results/closings/(\d+)/delete", "Resultados Comerciales", "Eliminó un cierre"),
+    ("POST", r"/commercial-results/closings", "Resultados Comerciales", "Registró una captación, bajada o cierre"),
+    ("POST", r"/commercial-results/closings/(\d+)/delete", "Resultados Comerciales", "Eliminó una captación, bajada o cierre"),
 
     ("GET", r"/notifications", "Notificaciones", "Abrió las notificaciones"),
     ("GET", r"/ai-logs-dashboard", "Sistema", "Abrió Consumo IA"),

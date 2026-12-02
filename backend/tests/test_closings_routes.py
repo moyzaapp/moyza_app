@@ -1,5 +1,6 @@
 """
-Tests de ruta de la pestaña Cierres (PLAN_CIERRES_MANUALES_Y_DIRECCIONES.md, fase B).
+Tests de ruta de la pestaña Registros, antes Cierres (PLAN_CIERRES_MANUALES_Y_DIRECCIONES.md, fase B;
+PLAN_CAPTACIONES_BAJADAS_MANUALES.md, D3).
 
 Integración contra la app levantada (patrón de test_commercial_results.py; se
 omiten si la app no responde): solo admin, alta con validación (fecha
@@ -114,7 +115,7 @@ def _create(client, **data):
 
 def test_agente_no_entra_ni_registra(setup):
     agent = Client(AGENT_EMAIL, "MOYZA")
-    status, _, headers = agent.get("/commercial-results?tab=cierres")
+    status, _, headers = agent.get("/commercial-results?tab=registros")
     assert status == 302 and headers.get("location") == "/alerts"
 
     status, _, headers = _create(agent, agent_id=setup["agent_id"], closed_on=date.today().isoformat(),
@@ -124,10 +125,10 @@ def test_agente_no_entra_ni_registra(setup):
 
 
 def test_pestana_vacia_y_modal(admin, setup):
-    status, body, _ = admin.get("/commercial-results?tab=cierres&year=2001")
+    status, body, _ = admin.get("/commercial-results?tab=registros&year=2001")
     assert status == 200
-    assert "Aún no hay cierres registrados en 2001" in body
-    assert 'id="closingModal"' in body and "Registrar cierre" in body
+    assert "Aún no hay registros en 2001" in body
+    assert 'id="closingModal"' in body and 'data-modal-open="closingModal"' in body
     # Agentes activos de todas las empresas, agrupados por empresa en los dos selects
     # (PLAN_CIERRES_ENTRE_EMPRESAS.md, D1), y propiedades de la empresa (también vendidas)
     for select_id in ("closing_agent", "closing_agent_2"):
@@ -161,7 +162,7 @@ def test_alta_validaciones(admin, setup):
     ]
     for data, message in cases:
         status, _, headers = _create(admin, **data)
-        assert status == 302 and headers.get("location") == "/commercial-results?tab=cierres"
+        assert status == 302 and headers.get("location") == "/commercial-results?tab=registros"
         assert message in _flash(headers)
     assert _closings(setup["agent_id"]) == []
     assert _closings(setup["moes_agent_id"]) == []
@@ -183,7 +184,7 @@ def test_alta_listado_lupa_snapshot_y_borrado(admin, setup):
 
     status, _, headers = _create(admin, agent_id=setup["agent_id"], closed_on="2025-03-31", business_type="Venta",
                                  property_id=setup["prop_id"], notes="Firma en notaría")
-    assert status == 302 and headers.get("location") == "/commercial-results?tab=cierres&year=2025"
+    assert status == 302 and headers.get("location") == "/commercial-results?tab=registros&year=2025"
     assert "registrado" in _flash(headers)
     _create(admin, agent_id=setup["agent_id"], closed_on="2025-03-05", business_type="Alquiler")
 
@@ -201,7 +202,7 @@ def test_alta_listado_lupa_snapshot_y_borrado(admin, setup):
     db.close()
 
     # Listado del año, más reciente primero
-    body = admin.get("/commercial-results?tab=cierres&year=2025")[1]
+    body = admin.get("/commercial-results?tab=registros&year=2025")[1]
     rows = re.findall(r'data-closing-row="(\d+)"', body)
     assert rows.index(str(closings[0].id)) < rows.index(str(closings[1].id))
     assert "31/03/2025" in body and "Firma en notaría" in body and f"{TAG} PISO" in body
@@ -219,7 +220,7 @@ def test_alta_listado_lupa_snapshot_y_borrado(admin, setup):
 
     # Borrado: el snapshot vuelve a contar uno menos
     status, _, headers = admin.post(f"/commercial-results/closings/{closings[1].id}/delete", {})
-    assert status == 302 and headers.get("location") == "/commercial-results?tab=cierres&year=2025"
+    assert status == 302 and headers.get("location") == "/commercial-results?tab=registros&year=2025"
     assert "Cierre eliminado" in _flash(headers)
     assert [c.id for c in _closings(setup["agent_id"])] == [closings[0].id]
     db = _db()
@@ -252,9 +253,9 @@ def test_aislamiento_por_empresa(setup):
     assert moes_closing.company_id == setup["moes_id"]
 
     moyza = Client(ADMIN_EMAIL, "MOYZA")
-    body = moyza.get("/commercial-results?tab=cierres&year=2025")[1]
+    body = moyza.get("/commercial-results?tab=registros&year=2025")[1]
     assert f'data-closing-row="{moes_closing.id}"' not in body and "Cierre MOES" not in body
-    assert f'data-closing-row="{moes_closing.id}"' in moes.get("/commercial-results?tab=cierres&year=2025")[1]
+    assert f'data-closing-row="{moes_closing.id}"' in moes.get("/commercial-results?tab=registros&year=2025")[1]
 
     # Con MOYZA activa no se puede borrar un cierre de MOES
     status, _, headers = moyza.post(f"/commercial-results/closings/{moes_closing.id}/delete", {})
@@ -270,7 +271,7 @@ def test_cierre_entre_empresas(setup):
     status, _, headers = _create(moyza, agent_id=setup["agent_id"], agent_id_2=setup["moes_agent_id"],
                                  closed_on="2023-06-15", business_type="Venta", property_id=setup["prop_id"],
                                  notes="Entre empresas")
-    assert status == 302 and headers.get("location") == "/commercial-results?tab=cierres&year=2023"
+    assert status == 302 and headers.get("location") == "/commercial-results?tab=registros&year=2023"
     assert f"Cierre de {TAG} AGENTE y {TAG} MOES registrado" in _flash(headers)
 
     (mine,) = [c for c in _closings(setup["agent_id"]) if c.closed_on == date(2023, 6, 15)]
@@ -279,13 +280,13 @@ def test_cierre_entre_empresas(setup):
     assert mine.pair_key == theirs.pair_key and mine.property_id == theirs.property_id == setup["prop_id"]
 
     # Cada pestaña muestra su registro como fila compartida, con la empresa del otro agente
-    moyza_body = html.unescape(moyza.get("/commercial-results?tab=cierres&year=2023")[1])
+    moyza_body = html.unescape(moyza.get("/commercial-results?tab=registros&year=2023")[1])
     row = moyza_body.split(f'data-closing-row="{mine.id}"', 1)[1].split("</tr>", 1)[0]
     assert f"con {TAG} MOES (MOES PREMIUM)" in row and 'data-closing-shared="1"' in row
     assert f'href="/properties/{setup["prop_id"]}"' in row
     assert f'data-closing-row="{theirs.id}"' not in moyza_body
 
-    moes_body = html.unescape(moes.get("/commercial-results?tab=cierres&year=2023")[1])
+    moes_body = html.unescape(moes.get("/commercial-results?tab=registros&year=2023")[1])
     row = moes_body.split(f'data-closing-row="{theirs.id}"', 1)[1].split("</tr>", 1)[0]
     assert f"con {TAG} AGENTE (MOYZA)" in row and 'data-closing-shared="1"' in row
     # La propiedad es de MOYZA: con MOES activa su ficha no se abre, solo el texto (D5)

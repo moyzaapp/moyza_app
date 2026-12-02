@@ -88,6 +88,19 @@ def db():
     connection.close()
 
 
+@pytest.fixture(autouse=True)
+def automatic_captaciones_y_bajadas(monkeypatch):
+    """Captaciones y bajadas con su cálculo automático (propiedades e histórico de precios).
+
+    PLAN_CAPTACIONES_BAJADAS_MANUALES.md, D2: hoy son manuales, pero sus specs
+    automáticas se conservan detrás del interruptor `MANUAL_INDICATORS`; estos
+    tests las cubren quitando sus claves. Las filas manuales se prueban en
+    `test_manual_results.py`.
+    """
+    from app.services import performance_report_service
+    monkeypatch.setattr(performance_report_service, "MANUAL_INDICATORS", {"cierres": "cierre"})
+
+
 @pytest.fixture
 def ctx(db):
     """Agente en las dos empresas, otro agente en MOYZA y un juego de datos de marzo de 2025."""

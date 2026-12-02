@@ -37,9 +37,14 @@ pytestmark = pytest.mark.skipif(
 
 @pytest.fixture(scope="module")
 def setup():
-    """Agente de MOYZA con 52 captaciones este mes y agente solo de MOES con una."""
+    """Agente de MOYZA con 52 captaciones este mes y agente solo de MOES con una.
+
+    Captaciones registradas a mano (PLAN_CAPTACIONES_BAJADAS_MANUALES.md): cada
+    propiedad lleva su registro de `closings` de tipo captación.
+    """
     from app.db.session import SessionLocal
     from app.models.agent import Agent
+    from app.models.closing import Closing
     from app.models.company import Company
     from app.models.property import Property
     from app.models.role import Role
@@ -61,17 +66,26 @@ def setup():
     db.flush()
 
     now = datetime.utcnow()
+    props = []
     for i in range(TOTAL):
-        db.add(Property(title=f"{TAG} PROP {i:02d}", referencia=f"PYT-{i:02d}", city="Jaén",
-                        address="Calle Secreta 12", company_id=moyza.id, agent_id=agent.id,
-                        business_type="Venta" if i < SALE_COUNT else "Alquiler",
-                        market_entry_date=now, price=100000 + i))
-    db.add(Property(title=f"{TAG} PROP MOES", company_id=moes.id, agent_id=moes_agent.id,
-                    business_type="Venta", market_entry_date=now))
+        props.append(Property(title=f"{TAG} PROP {i:02d}", referencia=f"PYT-{i:02d}", city="Jaén",
+                              address="Calle Secreta 12", company_id=moyza.id, agent_id=agent.id,
+                              business_type="Venta" if i < SALE_COUNT else "Alquiler",
+                              market_entry_date=now, price=100000 + i))
+    props.append(Property(title=f"{TAG} PROP MOES", company_id=moes.id, agent_id=moes_agent.id,
+                          business_type="Venta", market_entry_date=now))
+    db.add_all(props)
+    db.flush()
+    db.add_all([
+        Closing(company_id=prop.company_id, agent_id=prop.agent_id, kind="captacion",
+                business_type=prop.business_type, closed_on=now.date(), property_id=prop.id)
+        for prop in props
+    ])
     db.commit()
 
     yield {"agent_id": agent.id, "moes_agent_id": moes_agent.id}
 
+    db.query(Closing).filter(Closing.agent_id.in_([agent.id, moes_agent.id])).delete(synchronize_session=False)
     db.query(Property).filter(Property.title.like(f"{TAG}%")).delete(synchronize_session=False)
     db.query(User).filter(User.email == AGENT_EMAIL).delete(synchronize_session=False)
     for email in (AGENT_EMAIL, MOES_AGENT_EMAIL):
@@ -124,7 +138,7 @@ def test_admin_ve_la_lupa_en_cada_tarjeta(admin, setup):
 def test_admin_ve_regla_totales_y_primera_pagina(admin, setup):
     status, body, _ = admin.get(_url(setup["agent_id"], "captaciones_crm"))
     assert status == 200
-    assert f"cuyo agente es {TAG} AGENTE" in body and "propiedades de MOYZA" in body
+    assert f"registradas por el administrador en MOYZA a nombre de {TAG} AGENTE" in body
     assert f'data-metric-total>{TOTAL}<' in body
     assert f"venta {SALE_COUNT} · alquiler {RENT_COUNT}" in body
     assert _rows(body) == 50
@@ -157,7 +171,8 @@ def test_csv(admin, setup):
     assert "captaciones_crm" in disposition and "moyza" in disposition
 
     lines = body.lstrip("﻿").strip().splitlines()
-    assert lines[0] == "Fecha de entrada;Propiedad;Ciudad;Tipo;Precio;Estado;Enlace"
+    # Registros manuales: columnas de los cierres con «Fecha»
+    assert lines[0] == "Fecha;Operación;Con;Propiedad;Ciudad;Nota;Enlace"
     assert len(lines) == TOTAL + 1
     assert sum(1 for line in lines[1:] if ";Venta;" in line) == SALE_COUNT
     assert "Calle Secreta" not in body
@@ -187,7 +202,7 @@ def test_aislamiento_por_empresa(setup):
 
     status, body, _ = Client(ADMIN_EMAIL, "MOES").get(_url(moes_agent, "captaciones_crm"))
     assert status == 200
-    assert _rows(body) == 1 and "propiedades de MOES PREMIUM" in body
+    assert _rows(body) == 1 and "registradas por el administrador en MOES PREMIUM" in body
 
 
 def test_indicador_desconocido(admin, setup):

@@ -4,7 +4,7 @@ Cierres registrados a mano (PLAN_CIERRES_MANUALES_Y_DIRECCIONES.md, fase A).
 La métrica "Cierres" cuenta los registros de `closings` (agente, empresa y
 fecha de cierre del período) con desglose por su operación, y ya no los
 seguimientos «Cerrado» de las alertas. Al registrar o borrar un cierre en un
-mes o año congelado, `refresh_closings_snapshot` recalcula solo las columnas
+mes o año congelado, `refresh_manual_snapshot` recalcula solo las columnas
 de cierres de esos snapshots.
 
 Con base de datos (se omiten si no hay conexión), dentro de una transacción
@@ -194,7 +194,7 @@ def test_refresca_snapshot_congelado_del_mes_y_del_anio(ctx):
     _closing(ctx, date(2025, 6, 2), "Venta")
 
     svc = PerformanceReportService(ctx.db, ctx.moyza.id)
-    touched = svc.refresh_closings_snapshot(ctx.laura.id, date(2025, 3, 31))
+    touched = svc.refresh_manual_snapshot("cierres", ctx.laura.id, date(2025, 3, 31))
 
     assert {r.id for r in touched} == {month.id, year.id}
     assert (month.cierres, month.cierres_venta, month.cierres_alquiler) == (2, 1, 1)
@@ -213,7 +213,7 @@ def test_refresca_snapshot_congelado_del_mes_y_del_anio(ctx):
     # Borrar el cierre y refrescar: vuelve a contar uno menos
     ctx.db.query(Closing).filter(Closing.agent_id == ctx.laura.id, Closing.closed_on == date(2025, 3, 5)).delete()
     ctx.db.flush()
-    svc.refresh_closings_snapshot(ctx.laura.id, date(2025, 3, 5))
+    svc.refresh_manual_snapshot("cierres", ctx.laura.id, date(2025, 3, 5))
     assert (month.cierres, month.cierres_alquiler) == (1, 0)
     assert (year.cierres, year.cierres_alquiler) == (2, 0)
 
@@ -221,7 +221,7 @@ def test_refresca_snapshot_congelado_del_mes_y_del_anio(ctx):
 def test_refresco_sin_snapshot_no_hace_nada(ctx):
     _closing(ctx, date(2025, 3, 31), "Venta")
     svc = PerformanceReportService(ctx.db, ctx.moyza.id)
-    assert svc.refresh_closings_snapshot(ctx.laura.id, date(2025, 3, 31)) == []
+    assert svc.refresh_manual_snapshot("cierres", ctx.laura.id, date(2025, 3, 31)) == []
     assert svc.get_report(ctx.laura.id, PeriodType.MONTHLY, MARCH[0]) is None
 
 
@@ -242,7 +242,8 @@ def test_inicio_admin_actividad_y_equipo(ctx):
     # Sin propiedad, el título lleva la operación; se registra hoy aunque se firmó hace 40 días
     assert late["title"] == "Cierre · Alquiler"
     assert late["text"] == f"PYTEST-CIERRES CARLOS · firmado el {(today - timedelta(days=40)).strftime('%d/%m/%Y')}"
-    assert late["href"].startswith("/commercial-results?tab=cierres")
+    assert late["href"].startswith("/commercial-results?tab=registros")
+    assert late["href"].endswith("&kind=cierre")
 
     # Tabla del equipo / anillos: misma métrica
     month = svc.period(PeriodType.MONTHLY, "", now=now)

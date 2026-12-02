@@ -4,7 +4,7 @@
 {% import "components/ui_macros.html" as ui %}
 
 <!-- Métricas Generales -->
-<div class="grid grid-cols-2 lg:grid-cols-5 gap-4 mb-6">
+<div class="grid grid-cols-2 lg:grid-cols-6 gap-4 mb-6">
   <div class="bg-white rounded-2xl border border-gray-200 p-4 sm:p-6">
     <div class="flex items-center justify-between">
       <div>
@@ -56,6 +56,21 @@
       <div class="bg-green-100 p-3 rounded-lg">
         <svg class="w-6 h-6 text-green-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M5 13l4 4L19 7"/>
+        </svg>
+      </div>
+    </div>
+  </div>
+
+  {# En reserva (PLAN_RESERVA_COMPRADORES.md D8): compradores vivos apartados; cuentan en el total #}
+  <div class="bg-white rounded-2xl border border-gray-200 p-4 sm:p-6">
+    <div class="flex items-center justify-between">
+      <div>
+        <p class="text-sm text-gray-600">En reserva</p>
+        <p class="text-3xl font-bold text-purple-600">{{ reserved_alerts }}</p>
+      </div>
+      <div class="bg-purple-100 p-3 rounded-lg">
+        <svg class="w-6 h-6 text-purple-600" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M20.25 7.5l-.625 10.632a2.25 2.25 0 0 1-2.247 2.118H6.622a2.25 2.25 0 0 1-2.247-2.118L3.75 7.5M10 11.25h4M3.375 7.5h17.25c.621 0 1.125-.504 1.125-1.125v-1.5c0-.621-.504-1.125-1.125-1.125H3.375c-.621 0-1.125.504-1.125 1.125v1.5c0 .621.504 1.125 1.125 1.125Z"/>
         </svg>
       </div>
     </div>
@@ -118,6 +133,7 @@
           <th class="text-center px-6 py-4 text-sm font-semibold text-gray-600">Pendientes</th>
           <th class="text-center px-6 py-4 text-sm font-semibold text-gray-600">En Proceso</th>
           <th class="text-center px-6 py-4 text-sm font-semibold text-gray-600">Completadas</th>
+          <th class="text-center px-6 py-4 text-sm font-semibold text-gray-600">En reserva</th>
           <th class="text-center px-6 py-4 text-sm font-semibold text-gray-600">Tiempo Resp.</th>
           <th class="text-left px-6 py-4 text-sm font-semibold text-gray-600">Última Actividad</th>
           <th class="text-center px-6 py-4 text-sm font-semibold text-gray-600">Conversión</th>
@@ -150,6 +166,13 @@
               <span class="text-gray-400 text-sm">0</span>
               {% endif %}
             </td>
+            <td class="px-6 py-4 text-center">
+              {% if item.reserved > 0 %}
+              <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-purple-100 text-purple-800">{{ item.reserved }}</span>
+              {% else %}
+              <span class="text-gray-400 text-sm">0</span>
+              {% endif %}
+            </td>
             <td class="px-6 py-4 text-center text-sm text-gray-800">
               {% if item.avg_response_time > 0 %}{{ item.avg_response_time }}h{% else %}<span class="text-gray-500">-</span>{% endif %}
             </td>
@@ -170,7 +193,7 @@
           {% endfor %}
         {% else %}
           <tr>
-            <td colspan="8" class="px-6 py-12 text-center text-gray-500">No hay datos de agentes disponibles</td>
+            <td colspan="9" class="px-6 py-12 text-center text-gray-500">No hay datos de agentes disponibles</td>
           </tr>
         {% endif %}
       </tbody>

@@ -71,7 +71,7 @@
         {% endfor %}
 
         <!-- Stats Cards -->
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
             <div class="bg-white rounded-xl border border-gray-200 p-6">
                 <div class="flex items-center justify-between">
                     <div>
@@ -113,6 +113,21 @@
                     </div>
                 </div>
             </div>
+
+            {# En reserva (PLAN_RESERVA_COMPRADORES.md D8): apartados a propósito, fuera de la vista por defecto #}
+            <a href="/alerts?status_filter=RESERVED" class="block bg-white rounded-xl border border-gray-200 p-6 hover:border-purple-300 transition-colors" title="Ver compradores en reserva">
+                <div class="flex items-center justify-between">
+                    <div>
+                        <p class="text-sm text-gray-600">En reserva</p>
+                        <p class="text-3xl font-bold text-purple-600">{{ reserved_count }}</p>
+                    </div>
+                    <div class="bg-purple-100 p-3 rounded-lg">
+                        <svg class="w-6 h-6 text-purple-600" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M20.25 7.5l-.625 10.632a2.25 2.25 0 0 1-2.247 2.118H6.622a2.25 2.25 0 0 1-2.247-2.118L3.75 7.5M10 11.25h4M3.375 7.5h17.25c.621 0 1.125-.504 1.125-1.125v-1.5c0-.621-.504-1.125-1.125-1.125H3.375c-.621 0-1.125.504-1.125 1.125v1.5c0 .621.504 1.125 1.125 1.125Z"/>
+                        </svg>
+                    </div>
+                </div>
+            </a>
         </div>
 
         <!-- Sección: Alertas de Compradores -->
@@ -215,6 +230,12 @@
                     <span class="text-sm text-gray-700">En Proceso</span>
                 </label>
                 <label class="flex items-center gap-1.5 cursor-pointer">
+                    <input type="checkbox" name="status_filter" value="RESERVED"
+                        {% if 'RESERVED' in effective_statuses %}checked{% endif %}
+                        class="w-4 h-4 rounded text-purple-500 border-gray-300 focus:ring-purple-400">
+                    <span class="text-sm text-gray-700">En reserva</span>
+                </label>
+                <label class="flex items-center gap-1.5 cursor-pointer">
                     <input type="checkbox" name="status_filter" value="COMPLETED"
                         {% if 'COMPLETED' in effective_statuses %}checked{% endif %}
                         class="w-4 h-4 rounded text-green-500 border-gray-300 focus:ring-green-400">
@@ -252,7 +273,7 @@
             </div>
 
             {% if default_status_view %}
-            <p class="text-xs text-gray-500">Mostrando alertas pendientes y en proceso. Marca Completada o Cancelada para verlas.</p>
+            <p class="text-xs text-gray-500">Mostrando alertas pendientes y en proceso. Marca En reserva, Completada o Cancelada para verlas.</p>
             {% endif %}
         </form>
 
@@ -428,6 +449,17 @@
                                         <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-green-100 text-green-800">
                                             Completada
                                         </span>
+                                        {% elif alert.status == AlertStatus.RESERVED %}
+                                        {% set rinfo = reserve_info.get(alert.id) %}
+                                        <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-purple-100 text-purple-800">
+                                            En reserva
+                                        </span>
+                                        {% if rinfo and rinfo.since %}
+                                        <p class="text-xs text-gray-500 mt-1 whitespace-nowrap">desde el {{ rinfo.since | madrid_dt('%d/%m/%Y') }}{% if rinfo.days is not none %} · {{ rinfo.days }} d{% endif %}</p>
+                                        {% endif %}
+                                        {% if rinfo and rinfo.review_due %}
+                                        <div class="mt-1">{{ ui.badge("Revisar", "amber", dot=True, extra="whitespace-nowrap") }}</div>
+                                        {% endif %}
                                         {% else %}
                                         <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-gray-100 text-gray-800">
                                             {{ alert.status }}
@@ -458,7 +490,7 @@
                                                 <span class="hidden sm:inline">Ver</span>
                                             </a>
 
-                                            {% if is_admin and alert.status in [AlertStatus.PENDING, AlertStatus.IN_PROGRESS] %}
+                                            {% if is_admin and alert.status in [AlertStatus.PENDING, AlertStatus.IN_PROGRESS, AlertStatus.RESERVED] %}
                                             <button type="button" class="{{ row_btn }} text-gray-700 bg-gray-100 hover:bg-gray-200"
                                                 data-reassign
                                                 data-alert-id="{{ alert.id }}"
@@ -518,7 +550,7 @@
                                 {% elif default_status_view %}
                                 {{ ui.empty_state(
                                     "No hay alertas pendientes ni en proceso",
-                                    "Marca Completada o Cancelada para ver las cerradas" ~ (", o limpia los filtros." if selected_agent_id else "."),
+                                    "Marca En reserva, Completada o Cancelada para ver el resto" ~ (", o limpia los filtros." if selected_agent_id else "."),
                                     colspan=('9' if is_admin else '8')
                                 ) }}
                                 {% else %}

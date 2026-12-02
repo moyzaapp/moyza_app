@@ -72,9 +72,11 @@ class Client:
 
 @pytest.fixture(scope="module")
 def setup():
-    """Agente en las dos empresas con una captación de venta solo en MOES."""
+    """Agente en las dos empresas con una captación de venta solo en MOES
+    (registrada a mano, PLAN_CAPTACIONES_BAJADAS_MANUALES.md)."""
     from app.db.session import SessionLocal
     from app.models.agent import Agent
+    from app.models.closing import Closing
     from app.models.company import Company
     from app.models.property import Property
     from app.models.role import Role
@@ -95,6 +97,9 @@ def setup():
     prop = Property(title=f"{TAG} PROP", company_id=moes.id, agent_id=agent.id,
                     business_type="Venta", market_entry_date=datetime.utcnow())
     db.add(prop)
+    db.flush()
+    db.add(Closing(company_id=moes.id, agent_id=agent.id, kind="captacion", business_type="Venta",
+                   closed_on=datetime.utcnow().date(), property_id=prop.id))
     db.commit()
 
     data = {"agent_id": agent.id, "property_id": prop.id, "moyza_id": moyza.id, "moes_id": moes.id}
@@ -104,6 +109,7 @@ def setup():
     from app.models.agent_performance_target import AgentPerformanceTarget
     db.query(AgentPerformanceTarget).filter_by(agent_id=agent.id).delete(synchronize_session=False)
     db.query(AgentPerformanceReport).filter_by(agent_id=agent.id).delete(synchronize_session=False)
+    db.query(Closing).filter(Closing.agent_id == agent.id).delete(synchronize_session=False)
     db.query(Property).filter(Property.id == prop.id).delete(synchronize_session=False)
     db.query(User).filter(User.email == AGENT_EMAIL).delete(synchronize_session=False)
     db.query(Agent).filter(Agent.email == AGENT_EMAIL).delete(synchronize_session=False)
@@ -164,6 +170,10 @@ def test_rutas_antiguas_redirigen_301(moyza, old, expected):
     "/commercial-results?tab=evolucion",
     "/commercial-results?tab=evolucion&year=2024",
     "/commercial-results?tab=compradores",
+    "/commercial-results?tab=registros",
+    "/commercial-results?tab=registros&year=2024&kind=bajada",
+    "/commercial-results?tab=registros&kind=no-existe",
+    "/commercial-results?tab=cierres",
     "/commercial-results?tab=desconocida&period_type=XX&period_start=no-fecha",
 ])
 def test_pestanas_y_periodos_renderizan(moyza, moes, setup, path):

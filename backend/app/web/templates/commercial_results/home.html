@@ -17,7 +17,7 @@
     <div class="flex flex-wrap items-center justify-between gap-3 mb-6">
       <div>
         <h1 class="text-2xl sm:text-3xl font-bold text-gray-900">Resultados Comerciales</h1>
-        <p class="text-sm text-gray-500 mt-1">Objetivos, resultados, compradores y cierres del equipo · {{ brand_name }}</p>
+        <p class="text-sm text-gray-500 mt-1">Objetivos, resultados, compradores y registros del equipo · {{ brand_name }}</p>
       </div>
       <a href="/alerts" class="text-blue-600 hover:text-blue-800 hover:underline text-sm">
         Ver Compradores →
@@ -25,21 +25,26 @@
     </div>
 
     <!-- Tabs -->
+    {# Mismo HTML que ui.tabs, pero con gap-2 en móvil: con «Registros» (más larga que
+       «Cierres») las cuatro pestañas no caben a 375 px con el gap-3 del macro y la
+       activa se corta (PLAN_CAPTACIONES_BAJADAS_MANUALES.md, fase 2). Cuando el macro
+       pase a gap-2, volver a {{ ui.tabs(...) }}. #}
     <div class="mb-6">
-      {{ ui.tabs([
-        ('rendimiento', 'Rendimiento', '/commercial-results?tab=rendimiento', none),
-        ('evolucion', 'Evolución', '/commercial-results?tab=evolucion', none),
-        ('compradores', 'Compradores', '/commercial-results?tab=compradores', none),
-        ('cierres', 'Cierres', '/commercial-results?tab=cierres', none),
-      ], tab, label='Pestañas de Resultados Comerciales') }}
+      <nav class="flex gap-2 sm:gap-6 border-b border-gray-200 -mb-px overflow-x-auto" role="tablist" aria-label="Pestañas de Resultados Comerciales">
+        {% for key, text in [('rendimiento', 'Rendimiento'), ('evolucion', 'Evolución'), ('compradores', 'Compradores'), ('registros', 'Registros')] %}
+        {% set active = key == tab %}
+        <a href="/commercial-results?tab={{ key }}" role="tab" aria-selected="{{ 'true' if active else 'false' }}"
+           class="whitespace-nowrap py-3 text-sm font-medium border-b-2 transition-colors {% if active %}border-gray-900 text-gray-900{% else %}border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300{% endif %}">{{ text }}</a>
+        {% endfor %}
+      </nav>
     </div>
 
     {% if tab == 'rendimiento' %}
       {% include "commercial_results/_performance.html" %}
     {% elif tab == 'evolucion' %}
       {% include "commercial_results/_evolution.html" %}
-    {% elif tab == 'cierres' %}
-      {% include "commercial_results/_closings.html" %}
+    {% elif tab == 'registros' %}
+      {% include "commercial_results/_records.html" %}
     {% else %}
       {% include "commercial_results/_buyers.html" %}
     {% endif %}

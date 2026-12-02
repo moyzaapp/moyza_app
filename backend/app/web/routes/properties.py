@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session, joinedload
 
 from app.core import geo
+from app.core.constants import AlertStatus
 from app.core.constants import PhoneCountryCodes
 from app.core.constants import PropertyInteractionType
 from app.core.constants import PropertyStatus
@@ -1238,6 +1239,8 @@ def _match_send_state(alert, prop, admin_view: bool, company_ids, locked_ids) ->
     from app.core.phone import whatsapp_url
     from app.services.property_link import property_public_url
 
+    if alert.status == AlertStatus.RESERVED:
+        return {"can_send": False, "reason": "Comprador en reserva: retómalo para enviarle la propiedad"}
     if alert.status not in alert_view.OPEN_ALERT_STATUSES:
         return {"can_send": False, "reason": "Alerta cerrada"}
     if alert.company_id not in company_ids:

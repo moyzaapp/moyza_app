@@ -6,8 +6,10 @@ Una sección con tres pestañas, todas sobre la empresa activa:
 - evolucion: gráficas del año (barras por agente y evolución mensual).
 - compradores: estado de las alertas y desempeño por agente (antes la
   pestaña "General" de /alerts-dashboard).
-- cierres: cierres registrados a mano (alta y borrado), que son el resultado
-  de la métrica Cierres (PLAN_CIERRES_MANUALES_Y_DIRECCIONES.md §2.1).
+- registros: captaciones, bajadas de precio y cierres registrados a mano
+  (alta y borrado), que son el resultado de esas métricas
+  (PLAN_CIERRES_MANUALES_Y_DIRECCIONES.md §2.1, PLAN_CAPTACIONES_BAJADAS_MANUALES.md
+  D3). `?tab=cierres`, su nombre anterior, lleva a la misma pestaña.
 
 Sustituye a /alerts-dashboard y /performance-reports, que redirigen aquí.
 """
@@ -35,6 +37,7 @@ from sqlalchemy.orm import joinedload
 from app.core.business_calendar import madrid_today
 from app.core.constants import AlertStatus
 from app.core.constants import BusinessType
+from app.core.constants import ManualResultKind
 from app.core.constants import PerformanceObjectives
 from app.core.constants import PeriodType
 from app.core.constants import PropertyStatus
@@ -51,6 +54,7 @@ from app.services.company_scope import scope_active_agents
 from app.services.company_scope import scope_alerts
 from app.services.company_scope import scope_properties
 from app.services.notification_service import notify_admin_note
+from app.services import performance_report_service as performance_module
 from app.services.performance_report_service import INDICATOR_ROWS_PAGE
 from app.services.performance_report_service import MIN_PERIOD_YEAR
 from app.services.performance_report_service import PerformanceReportService
@@ -69,8 +73,10 @@ BASE_URL = "/commercial-results"
 TAB_PERFORMANCE = "rendimiento"
 TAB_EVOLUTION = "evolucion"
 TAB_BUYERS = "compradores"
-TAB_CLOSINGS = "cierres"
-TABS = (TAB_PERFORMANCE, TAB_EVOLUTION, TAB_BUYERS, TAB_CLOSINGS)
+TAB_RECORDS = "registros"
+TABS = (TAB_PERFORMANCE, TAB_EVOLUTION, TAB_BUYERS, TAB_RECORDS)
+# Nombres antiguos de pestañas que siguen valiendo (enlaces guardados)
+TAB_ALIASES = {"cierres": TAB_RECORDS}
 
 # Pestañas de /alerts-dashboard -> pestañas nuevas
 LEGACY_DASHBOARD_TABS = {
@@ -157,6 +163,9 @@ def buyers_context(db: Session, company_id: int) -> dict:
             "pending": sum(1 for a in agent_alerts if a.status == AlertStatus.PENDING),
             "in_progress": sum(1 for a in agent_alerts if a.status == AlertStatus.IN_PROGRESS),
             "completed": sum(1 for a in agent_alerts if a.status == AlertStatus.COMPLETED),
+            # En reserva (PLAN_RESERVA_COMPRADORES.md D8): comprador vivo apartado;
+            # cuenta en el total (la conversión es completadas / total)
+            "reserved": sum(1 for a in agent_alerts if a.status == AlertStatus.RESERVED),
             "avg_response_time": round(sum(agent_times) / len(agent_times), 1) if agent_times else 0,
             "last_activity": latest.created_at,
         })
@@ -168,6 +177,7 @@ def buyers_context(db: Session, company_id: int) -> dict:
         "pending_alerts": sum(1 for a in all_alerts if a.status == AlertStatus.PENDING),
         "in_progress_alerts": sum(1 for a in all_alerts if a.status == AlertStatus.IN_PROGRESS),
         "completed_alerts": sum(1 for a in all_alerts if a.status == AlertStatus.COMPLETED),
+        "reserved_alerts": sum(1 for a in all_alerts if a.status == AlertStatus.RESERVED),
         "abandoned_alerts": abandoned_alerts,
         "avg_response_time": round(avg_response_time, 1),
         "agents_data": agents_data,
@@ -178,8 +188,15 @@ def buyers_context(db: Session, company_id: int) -> dict:
 # Pestaña Cierres (registro manual; PLAN_CIERRES_MANUALES_Y_DIRECCIONES.md §2.1)
 # ---------------------------------------------------------------------------
 
-def _closings_url(year: int = None) -> str:
-    return _results_url(tab=TAB_CLOSINGS, year=year)
+def _records_kind(kind) -> str | None:
+    """Chip de la pestaña Registros: un tipo de `ManualResultKind` o None (Todos)."""
+    # isinstance: llamada directa sin el Form (tests) trae el valor por defecto de FastAPI
+    value = kind.strip() if isinstance(kind, str) else ""
+    return value if ManualResultKind.is_valid(value) else None
+
+
+def _records_url(year: int = None, kind: str = None) -> str:
+    return _results_url(tab=TAB_RECORDS, year=year, kind=_records_kind(kind))
 
 
 def _closings_year(year: str, today: date) -> int:
@@ -235,13 +252,35 @@ def closing_operations(closings, company_id: int = None, company_names: dict = N
     return operations
 
 
-def closings_context(db: Session, company_id: int, year: int, today: date) -> dict:
-    """Cierres del año en la empresa (más reciente primero) y opciones del modal de alta.
+def _records_totals(operations: list) -> list:
+    """Totales de cabecera por tipo, en el orden de `ManualResultKind.values()`.
 
-    El listado y los totales de cabecera son por operación: un cierre
-    compartido por dos agentes es una fila y cuenta 1 (en la métrica cuenta 1
-    a cada agente). Los agentes del modal son los activos de todas las
-    empresas, agrupados por empresa (PLAN_CIERRES_ENTRE_EMPRESAS.md, D1)."""
+    Por operación: un registro compartido por dos agentes cuenta 1 (en la
+    métrica cuenta 1 a cada agente)."""
+    totals = []
+    for kind in ManualResultKind.values():
+        ops = [op for op in operations if op["closing"].kind == kind]
+        totals.append({
+            "kind": kind,
+            "total": len(ops),
+            "venta": sum(1 for op in ops if op["closing"].business_type == BusinessType.VENTA),
+            "alquiler": sum(1 for op in ops if op["closing"].business_type == BusinessType.ALQUILER),
+            "shared": sum(1 for op in ops if op["shared"]),
+        })
+    return totals
+
+
+def closings_context(db: Session, company_id: int, year: int, today: date, kind: str = None) -> dict:
+    """Registros manuales del año en la empresa (más reciente primero) y opciones del modal de alta.
+
+    Pestaña Registros (PLAN_CAPTACIONES_BAJADAS_MANUALES.md, D3): captaciones,
+    bajadas y cierres; `kind` (chip) deja solo los de ese tipo. Los totales de
+    cabecera son por tipo y siempre de todo el año, con o sin chip. Listado y
+    totales son por operación: un registro compartido por dos agentes es una
+    fila y cuenta 1 (en la métrica cuenta 1 a cada agente). Los agentes del
+    modal son los activos de todas las empresas, agrupados por empresa
+    (PLAN_CIERRES_ENTRE_EMPRESAS.md, D1)."""
+    kind = _records_kind(kind)
     closings = (
         db.query(Closing)
         .options(joinedload(Closing.agent).selectinload(Agent.companies),
@@ -275,16 +314,15 @@ def closings_context(db: Session, company_id: int, year: int, today: date) -> di
     company_names = {c.id: c.name for c in db.query(Company).filter(Company.is_active.is_(True))}
     operations = closing_operations(closings, company_id, company_names)
     return {
-        "closings": operations,
+        "closings": [op for op in operations if kind is None or op["closing"].kind == kind],
         "closings_year": year,
         "closings_prev_year": year - 1 if year > MIN_PERIOD_YEAR else None,
         "closings_next_year": year + 1 if year < today.year else None,
-        "closings_totals": {
-            "total": len(operations),
-            "venta": sum(1 for op in operations if op["closing"].business_type == BusinessType.VENTA),
-            "alquiler": sum(1 for op in operations if op["closing"].business_type == BusinessType.ALQUILER),
-            "shared": sum(1 for op in operations if op["shared"]),
-        },
+        "records_kind": kind,
+        "records_totals": _records_totals(operations),
+        "records_all_total": len(operations),
+        "record_kinds": ManualResultKind.values(),
+        "record_labels": ManualResultKind.LABELS,
         "closing_agent_groups": companion_agent_groups(db, company_id),
         # Enlace a la propiedad solo si es de la empresa activa: la ficha de otra
         # empresa no se abre con esta activa (PLAN_CIERRES_ENTRE_EMPRESAS.md, D5)
@@ -307,6 +345,7 @@ async def commercial_results(
     period_start: str = Query(default=""),
     year: str = Query(default=""),
     open_agent: str = Query(default="", alias="open"),
+    record_kind: str = Query(default="", alias="kind"),
     db: Session = Depends(get_db),
 ):
     current_user = request.state.user
@@ -314,6 +353,7 @@ async def commercial_results(
     if not is_admin(current_user):
         return _forbidden_redirect()
 
+    tab = TAB_ALIASES.get(tab, tab)
     if tab not in TABS:
         tab = TAB_PERFORMANCE
 
@@ -357,9 +397,9 @@ async def commercial_results(
     elif tab == TAB_BUYERS:
         context.update(buyers_context(db, company.id))
 
-    elif tab == TAB_CLOSINGS:
+    elif tab == TAB_RECORDS:
         today = madrid_today()
-        context.update(closings_context(db, company.id, _closings_year(year, today), today))
+        context.update(closings_context(db, company.id, _closings_year(year, today), today, record_kind))
 
     return templates.TemplateResponse(
         request=request,
@@ -387,6 +427,7 @@ ALERT_STATUS_LABELS = {
     AlertStatus.IN_PROGRESS: "En proceso",
     AlertStatus.COMPLETED: "Completada",
     AlertStatus.CANCELLED: "Cancelada",
+    AlertStatus.RESERVED: "En reserva",
 }
 
 
@@ -485,11 +526,27 @@ def _metric_url(agent_id: int, key: str, period, **extra) -> str:
     return f"{BASE_URL}/{agent_id}/metric/{key}?{urlencode(params)}"
 
 
+def _is_manual_metric(key: str) -> bool:
+    """El indicador cuenta registros manuales (`MANUAL_INDICATORS`, leído en
+    cada llamada: es el interruptor de PLAN_CAPTACIONES_BAJADAS_MANUALES.md)."""
+    return key in performance_module.MANUAL_INDICATORS
+
+
+def _metric_csv_columns(key: str) -> tuple:
+    """Columnas del CSV de un indicador. Los registros manuales (captaciones y
+    bajadas mientras sean manuales) tienen la forma de la fila de cierres: sus
+    columnas, con «Fecha» en vez de «Fecha de cierre»."""
+    if key != "cierres" and _is_manual_metric(key):
+        (_header, date_value), *rest = METRIC_CSV_COLUMNS["cierres"]
+        return (("Fecha", date_value), *rest)
+    return METRIC_CSV_COLUMNS[key]
+
+
 def _metric_csv(key: str, rows: list, filename: str) -> Response:
     buffer = io.StringIO()
     # Punto y coma y BOM: Excel en español lo abre en columnas y con tildes
     writer = csv.writer(buffer, delimiter=";")
-    columns = METRIC_CSV_COLUMNS[key]
+    columns = _metric_csv_columns(key)
     writer.writerow([header for header, _ in columns])
     for row in rows:
         writer.writerow([value(row) for _, value in columns])
@@ -539,6 +596,7 @@ async def metric_detail(
     context = {
         "request": request,
         "key": key,
+        "manual": _is_manual_metric(key),
         "label": PerformanceObjectives.LABELS[key],
         "agent": agent,
         "company": company,
@@ -710,11 +768,25 @@ async def save_notes(
 
 
 # ---------------------------------------------------------------------------
-# Alta y borrado de cierres (solo admin)
+# Alta y borrado de registros manuales: captaciones, bajadas y cierres (solo admin)
 # ---------------------------------------------------------------------------
 
-def _closing_redirect(category: str, message: str, year: int = None):
-    response = RedirectResponse(url=_closings_url(year), status_code=302)
+# Mensajes de alta y borrado por tipo de registro (`ManualResultKind`)
+RECORD_CREATED = {
+    ManualResultKind.CIERRE: "Cierre de {names} registrado",
+    ManualResultKind.CAPTACION: "Captación de {names} registrada",
+    ManualResultKind.BAJADA: "Bajada de {names} registrada",
+}
+RECORD_DELETED = {
+    ManualResultKind.CIERRE: "Cierre eliminado",
+    ManualResultKind.CAPTACION: "Captación eliminada",
+    ManualResultKind.BAJADA: "Bajada eliminada",
+}
+
+
+def _closing_redirect(category: str, message: str, year: int = None, kind: str = None):
+    """Vuelve a la pestaña Registros con el año y el chip (`kind`) indicados."""
+    response = RedirectResponse(url=_records_url(year, kind), status_code=302)
     set_flash(response, category, message)
     return response
 
@@ -733,60 +805,70 @@ async def create_closing(
     business_type: str = Form(""),
     property_id: str = Form(""),
     notes: str = Form(""),
+    kind: str = Form(default=ManualResultKind.CIERRE),
+    return_kind: str = Form(""),
     db: Session = Depends(get_db),
 ):
-    """Registra un cierre: agente activo de cualquier empresa (y un Agente 2
+    """Registra un cierre, una captación o una bajada (`kind`,
+    PLAN_CAPTACIONES_BAJADAS_MANUALES.md; por defecto, cierre): agente activo de cualquier empresa (y un Agente 2
     opcional si cerraron entre dos; PLAN_CIERRES_ENTRE_EMPRESAS.md), fecha no
     futura, Venta / Alquiler, propiedad opcional de la empresa activa y nota.
-    Refresca los snapshots congelados (`closing_service.create_closing`)."""
+    Refresca los snapshots congelados (`closing_service.create_closing`).
+
+    `return_kind` es el chip desde el que se registró: si había uno, se vuelve
+    al chip del tipo registrado (para ver la fila nueva); sin chip, a Todos."""
     current_user = request.state.user
     if not is_admin(current_user):
-        return _forbidden_redirect("Solo administradores pueden registrar cierres")
+        return _forbidden_redirect("Solo administradores pueden registrar captaciones, bajadas y cierres")
 
     company_id = get_active_company(request).id
     today = madrid_today()
+    chip = _records_kind(return_kind)
 
     agent_pk = _parse_int(agent_id)
     if agent_pk is None:
-        return _closing_redirect("error", "Elige un agente activo")
+        return _closing_redirect("error", "Elige un agente activo", kind=chip)
     agent_ids = [agent_pk]
     if (agent_id_2 or "").strip():
         second_pk = _parse_int(agent_id_2)
         if second_pk is None:
-            return _closing_redirect("error", "Elige un agente activo como Agente 2")
+            return _closing_redirect("error", "Elige un agente activo como Agente 2", kind=chip)
         agent_ids.append(second_pk)
 
     try:
         closed_day = datetime.strptime((closed_on or "").strip(), "%Y-%m-%d").date()
     except ValueError:
-        return _closing_redirect("error", "Indica la fecha del cierre")
+        return _closing_redirect("error", "Indica la fecha", kind=chip)
     if closed_day > today:
-        return _closing_redirect("error", "La fecha del cierre no puede ser futura")
+        return _closing_redirect("error", "La fecha no puede ser futura", kind=chip)
     if closed_day.year < MIN_PERIOD_YEAR:
-        return _closing_redirect("error", "La fecha del cierre no es válida")
+        return _closing_redirect("error", "La fecha no es válida", kind=chip)
 
     prop_pk = None
     if (property_id or "").strip():
         prop_pk = _parse_int(property_id)
         if prop_pk is None:
-            return _closing_redirect("error", "La propiedad no pertenece a la empresa activa")
+            return _closing_redirect("error", "La propiedad no pertenece a la empresa activa", kind=chip)
 
     try:
         closings = closing_service.create_closing(
             db, company_id, agent_ids, business_type, closed_day,
-            property_id=prop_pk, notes=notes, created_by=current_user.id,
+            property_id=prop_pk, notes=notes, created_by=current_user.id, kind=kind,
         )
     except ClosingError as e:
         db.rollback()
-        return _closing_redirect("error", str(e))
+        return _closing_redirect("error", str(e), kind=chip)
     except Exception:
         db.rollback()
-        logger.exception("Error registrando cierre: agent_ids=%s", agent_ids)
-        return _closing_redirect("error", "Error al registrar el cierre", closed_day.year)
+        logger.exception("Error registrando %s: agent_ids=%s", kind, agent_ids)
+        return _closing_redirect("error", "No se pudo guardar el registro", closed_day.year, kind=chip)
 
     names = " y ".join(c.agent.name for c in closings)
     return _closing_redirect(
-        "success", f"Cierre de {names} registrado ({closed_day.strftime('%d/%m/%Y')})", closed_day.year,
+        "success",
+        f"{RECORD_CREATED[kind].format(names=names)} ({closed_day.strftime('%d/%m/%Y')})",
+        closed_day.year,
+        kind=kind if chip else None,
     )
 
 
@@ -794,26 +876,29 @@ async def create_closing(
 async def delete_closing(
     closing_id: int,
     request: Request,
+    return_kind: str = Form(""),
     db: Session = Depends(get_db),
 ):
-    """Borra un cierre; si es compartido, también el registro del otro agente."""
+    """Borra un registro manual (captación, bajada o cierre); si es compartido,
+    también el del otro agente. Vuelve al año del registro y al chip `return_kind`."""
     current_user = request.state.user
     if not is_admin(current_user):
-        return _forbidden_redirect("Solo administradores pueden borrar cierres")
+        return _forbidden_redirect("Solo administradores pueden borrar captaciones, bajadas y cierres")
+    chip = _records_kind(return_kind)
 
     company_id = get_active_company(request).id
     try:
         deleted = closing_service.delete_closing(db, company_id, closing_id)
     except ClosingError as e:
         db.rollback()
-        return _closing_redirect("error", str(e))
+        return _closing_redirect("error", str(e), kind=chip)
     except Exception:
         db.rollback()
-        logger.exception("Error borrando cierre: closing_id=%s", closing_id)
-        return _closing_redirect("error", "Error al borrar el cierre")
+        logger.exception("Error borrando registro manual: closing_id=%s", closing_id)
+        return _closing_redirect("error", "Error al borrar el registro", kind=chip)
 
-    message = "Cierre eliminado a los dos agentes" if deleted.shared else "Cierre eliminado"
-    return _closing_redirect("success", message, deleted.closed_on.year)
+    message = RECORD_DELETED[deleted.kind] + (" a los dos agentes" if deleted.shared else "")
+    return _closing_redirect("success", message, deleted.closed_on.year, kind=chip)
 
 
 # ---------------------------------------------------------------------------

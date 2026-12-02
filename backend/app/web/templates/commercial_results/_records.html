@@ -1,67 +1,105 @@
 {#
-  Pestaña Cierres (solo admin): cierres registrados a mano en la empresa activa.
-  PLAN_CIERRES_MANUALES_Y_DIRECCIONES.md §2.1. Un registro por cierre y por
-  agente; son el resultado de la métrica "Cierres" (Rendimiento, Evolución e
-  Inicio). Un cierre compartido por dos agentes (PLAN_CIERRES_DOS_AGENTES.md)
-  son dos registros enlazados que aquí se pintan como una operación: una fila,
-  un botón de borrar (el servidor borra la pareja) y 1 en los totales.
-  `closings` es la lista de operaciones de `closing_operations()`.
+  Pestaña Registros (solo admin): captaciones, bajadas de precio y cierres
+  registrados a mano en la empresa activa (PLAN_CAPTACIONES_BAJADAS_MANUALES.md,
+  D3; antes pestaña Cierres, PLAN_CIERRES_MANUALES_Y_DIRECCIONES.md §2.1). Un
+  registro por operación y por agente; son el resultado de las métricas
+  Captaciones, Bajadas y Cierres (Rendimiento, Evolución e Inicio).
+  Uno compartido por dos agentes (PLAN_CIERRES_DOS_AGENTES.md) son dos
+  registros enlazados que aquí se pintan como una operación: una fila, un
+  botón de borrar (el servidor borra la pareja) y 1 en los totales.
+  `closings` es la lista de operaciones de `closing_operations()`, ya filtrada
+  por el chip `records_kind` (None = Todos); `records_totals` son los totales
+  del año por tipo, sin filtrar.
   Agentes de cualquier empresa (PLAN_CIERRES_ENTRE_EMPRESAS.md): los selects
-  agrupan por empresa (`closing_agent_groups`) y un cierre entre empresas sale
+  agrupan por empresa (`closing_agent_groups`) y un registro entre empresas sale
   en la pestaña de las dos, con «con Nombre (EMPRESA)» del otro agente.
-  Alta en el modal #closingModal y borrado con #deleteClosingModal,
-  que reutiliza un único formulario: el botón de cada fila le pasa la URL y el
-  texto por data-*.
+  Alta en el modal #closingModal (primer campo «Tipo») y borrado con
+  #deleteClosingModal, que reutiliza un único formulario: el botón de cada
+  fila le pasa la URL y los textos por data-*. Los dos formularios mandan
+  `return_kind` (el chip) para volver a él.
 #}
 {% import "components/ui_macros.html" as ui %}
 
 {% set th = "text-left px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500 whitespace-nowrap" %}
 {% set td = "px-4 py-3 text-gray-700 align-top" %}
-{% set totals = closings_totals %}
+{# Tono del badge «Tipo»: captación green, bajada amber, cierre blue (plan, D3) #}
+{% set kind_meta = {
+  'captacion': {'badge': 'Captación', 'tone': 'green', 'chip': 'Captaciones', 'metric': 'Captaciones',
+                'article': 'la captación', 'empty': 'No hay captaciones en ', 'shared_one': 'compartida', 'shared_many': 'compartidas'},
+  'bajada':    {'badge': 'Bajada', 'tone': 'amber', 'chip': 'Bajadas', 'metric': 'Bajadas',
+                'article': 'la bajada de precio', 'empty': 'No hay bajadas de precio en ', 'shared_one': 'compartida', 'shared_many': 'compartidas'},
+  'cierre':    {'badge': 'Cierre', 'tone': 'blue', 'chip': 'Cierres', 'metric': 'Cierres',
+                'article': 'el cierre', 'empty': 'No hay cierres en ', 'shared_one': 'compartido', 'shared_many': 'compartidos'},
+} %}
+{% set chip_class = "inline-flex items-center justify-center h-10 px-3 sm:px-4 rounded-xl border text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20" %}
+{% set chip_on = "bg-gray-900 border-gray-900 text-white" %}
+{% set chip_off = "bg-white border-gray-300 text-gray-700 hover:bg-gray-50" %}
+{% set kind_qs = ('&kind=' ~ records_kind) if records_kind else '' %}
 
 <section class="bg-white rounded-2xl border border-gray-200" aria-labelledby="closingsTitle">
   <header class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 px-4 sm:px-6 py-4 border-b border-gray-200">
     <div class="flex items-center gap-3 min-w-0">
-      {# Año: misma navegación que la pestaña Evolución #}
+      {# Año: misma navegación que la pestaña Evolución; conserva el chip #}
       <div class="flex items-center gap-2 shrink-0">
         {% if closings_prev_year %}
-        <a href="/commercial-results?tab=cierres&year={{ closings_prev_year }}"
+        <a href="/commercial-results?tab=registros&year={{ closings_prev_year }}{{ kind_qs }}"
            class="p-3 rounded-xl border border-gray-200 hover:bg-gray-50 transition-colors" aria-label="Año anterior ({{ closings_prev_year }})">
           <svg class="w-4 h-4 text-gray-600" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 19.5 8.25 12l7.5-7.5"/></svg>
         </a>
         {% endif %}
         <span class="px-3 py-1.5 rounded-lg border border-gray-200 text-sm font-semibold text-gray-800 tabular-nums">{{ closings_year }}</span>
         {% if closings_next_year %}
-        <a href="/commercial-results?tab=cierres&year={{ closings_next_year }}"
+        <a href="/commercial-results?tab=registros&year={{ closings_next_year }}{{ kind_qs }}"
            class="p-3 rounded-xl border border-gray-200 hover:bg-gray-50 transition-colors" aria-label="Año siguiente ({{ closings_next_year }})">
           <svg class="w-4 h-4 text-gray-600" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="m8.25 4.5 7.5 7.5-7.5 7.5"/></svg>
         </a>
         {% endif %}
       </div>
       <div class="min-w-0">
-        <h2 id="closingsTitle" class="text-lg font-bold text-gray-900">Cierres registrados</h2>
-        <p class="text-xs text-gray-500 mt-0.5">
-          {% if totals.total %}
-          <span class="tabular-nums">{{ totals.total }}</span> {{ 'cierre' if totals.total == 1 else 'cierres' }} · venta <span class="tabular-nums">{{ totals.venta }}</span> · alquiler <span class="tabular-nums">{{ totals.alquiler }}</span>
-          {% if totals.shared %}<span class="block"><span class="tabular-nums">{{ totals.shared }}</span> {{ 'compartido' if totals.shared == 1 else 'compartidos' }} entre dos agentes</span>{% endif %}
-          {% else %}
-          Firma o venta de una propiedad, un registro por agente
-          {% endif %}
-        </p>
+        <h2 id="closingsTitle" class="text-lg font-bold text-gray-900">Registros</h2>
+        <p class="text-xs text-gray-500 mt-0.5">Captaciones, bajadas de precio y cierres, un registro por agente</p>
       </div>
     </div>
-    {% call ui.button('Registrar cierre', 'primary', attrs='data-modal-open="closingModal"', full_mobile=True) %}
+    {% call ui.button('Registrar', 'primary', attrs='data-modal-open="closingModal"', full_mobile=True) %}
     <svg class="w-5 h-5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15"/></svg>
     {% endcall %}
   </header>
 
+  <div class="px-4 sm:px-6 py-4 border-b border-gray-200 space-y-4">
+    {# Totales del año por tipo (siempre de los tres, con o sin chip) #}
+    <dl class="grid grid-cols-1 sm:grid-cols-3 gap-2 sm:gap-3" id="recordsTotals">
+      {% for t in records_totals %}
+      {% set meta = kind_meta[t.kind] %}
+      {# Móvil: una línea por tipo (badge, número y desglose); desde sm, tarjeta #}
+      <div class="rounded-xl border border-gray-200 px-4 py-3 flex flex-wrap items-baseline gap-x-3 gap-y-1 sm:block" data-records-total="{{ t.kind }}">
+        <dt>{{ ui.badge(meta.chip, meta.tone, dot=True) }}</dt>
+        <dd class="sm:mt-2 text-xl sm:text-2xl font-bold text-gray-900 tabular-nums">{{ t.total }}</dd>
+        <dd class="text-xs text-gray-500">venta <span class="tabular-nums">{{ t.venta }}</span> · alquiler <span class="tabular-nums">{{ t.alquiler }}</span>{% if t.shared %} · <span class="tabular-nums">{{ t.shared }}</span> {{ meta.shared_one if t.shared == 1 else meta.shared_many }} entre dos agentes{% endif %}</dd>
+      </div>
+      {% endfor %}
+    </dl>
+
+    {# Chips de filtro por tipo #}
+    <div class="flex flex-wrap items-center gap-2" role="group" aria-label="Filtrar registros por tipo">
+      <a href="/commercial-results?tab=registros&year={{ closings_year }}"
+         {% if not records_kind %}aria-current="true"{% endif %}
+         class="{{ chip_class }} {{ chip_off if records_kind else chip_on }}">Todos</a>
+      {% for k in record_kinds %}
+      <a href="/commercial-results?tab=registros&year={{ closings_year }}&kind={{ k }}"
+         {% if records_kind == k %}aria-current="true"{% endif %}
+         class="{{ chip_class }} {{ chip_on if records_kind == k else chip_off }}">{{ kind_meta[k].chip }}</a>
+      {% endfor %}
+    </div>
+  </div>
+
   {% if closings %}
   <div class="overflow-x-auto">
-    <table class="w-full min-w-[760px] text-sm">
-      <caption class="sr-only">Cierres registrados en {{ closings_year }} · {{ brand_name }}</caption>
+    <table class="w-full min-w-[880px] text-sm">
+      <caption class="sr-only">{{ kind_meta[records_kind].chip if records_kind else 'Registros' }} de {{ closings_year }} · {{ brand_name }}</caption>
       <thead class="bg-gray-50 border-b border-gray-200">
         <tr>
           <th scope="col" class="{{ th }}">Fecha</th>
+          <th scope="col" class="{{ th }}">Tipo</th>
           <th scope="col" class="{{ th }}">Agente</th>
           <th scope="col" class="{{ th }}">Operación</th>
           <th scope="col" class="{{ th }}">Propiedad</th>
@@ -73,12 +111,14 @@
       <tbody class="divide-y divide-gray-100">
         {% for op in closings %}
         {% set c = op.closing %}
+        {% set meta = kind_meta.get(c.kind, kind_meta['cierre']) %}
         {% set date_text = c.closed_on.strftime('%d/%m/%Y') %}
         {% set agent_name = c.agent.name if c.agent else 'Agente eliminado' %}
         {% set partner_agent = op.partner.agent if op.partner else c.shared_with_agent %}
         {% set agents_text = agent_name ~ ' y ' ~ (op.partner_name or 'otro agente') if op.shared else agent_name %}
-        <tr class="hover:bg-gray-50 transition-colors" data-closing-row="{{ c.id }}"{% if op.shared %} data-closing-shared{% endif %}>
+        <tr class="hover:bg-gray-50 transition-colors" data-closing-row="{{ c.id }}" data-record-kind="{{ c.kind }}"{% if op.shared %} data-closing-shared{% endif %}>
           <td class="{{ td }} whitespace-nowrap tabular-nums text-gray-900">{{ date_text }}</td>
+          <td class="{{ td }} whitespace-nowrap">{{ ui.badge(meta.badge, meta.tone, dot=True) }}</td>
           <td class="{{ td }}">
             <span class="font-medium text-gray-900">{{ agent_name }}</span>
             {% if c.agent and c.agent.is_active is false %}<span class="text-xs text-gray-500">(de baja)</span>{% endif %}
@@ -108,10 +148,12 @@
           <td class="{{ td }} text-right whitespace-nowrap">
             <button type="button"
                     data-delete-closing="/commercial-results/closings/{{ c.id }}/delete"
-                    data-closing-label="{{ agents_text }} · {{ date_text }} · {{ c.business_type }}"
+                    data-closing-title="¿Eliminar {{ meta.article }}?"
+                    data-closing-label="Se eliminará {{ meta.article }} de {{ agents_text }} del {{ date_text }} ({{ c.business_type }})."
+                    data-closing-metric="Dejará de contar en la métrica {{ meta.metric }}, también en los períodos ya congelados. Esta acción no se puede deshacer."
                     {% if op.shared %}data-closing-shared="1"{% endif %}
                     class="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600/40"
-                    title="Eliminar cierre" aria-label="Eliminar el cierre de {{ agents_text }} del {{ date_text }}">
+                    title="Eliminar {{ meta.badge | lower }}" aria-label="Eliminar {{ meta.article }} de {{ agents_text }} del {{ date_text }}">
               <svg class="w-4 h-4" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0"/></svg>
               <span class="hidden sm:inline">Eliminar</span>
             </button>
@@ -121,20 +163,36 @@
       </tbody>
     </table>
   </div>
+  {% elif records_kind %}
+  {{ ui.empty_state(kind_meta[records_kind].empty ~ closings_year,
+                    'Usa «Registrar» y elige el tipo, o mira todos los tipos con «Todos».') }}
   {% else %}
-  {{ ui.empty_state('Aún no hay cierres registrados en ' ~ closings_year,
-                    'Registra cada firma o venta con «Registrar cierre». Cuentan en la métrica Cierres del agente en Rendimiento, Evolución e Inicio.') }}
+  {{ ui.empty_state('Aún no hay registros en ' ~ closings_year,
+                    'Registra cada captación, bajada de precio o cierre con «Registrar». Cuentan en las métricas del agente en Rendimiento, Evolución e Inicio.') }}
   {% endif %}
 </section>
 
 <p class="text-xs text-gray-500 mt-3">
-  Si lo cerraron entre dos agentes, elige también el Agente 2: cuenta un cierre para cada uno, en su empresa. Un cierre con fecha en un mes o año ya congelado actualiza ese período.
+  Si fue entre dos agentes, elige también el Agente 2: cuenta uno para cada uno, en su empresa. Un registro con fecha en un período ya congelado actualiza ese período.
 </p>
 
 {# ---------------------------------------------------------------- Alta #}
-{% call ui.modal("closingModal", "Registrar cierre", size="lg", subtitle="Firma o venta de una propiedad de " ~ brand_name) %}
+{% call ui.modal("closingModal", "Registrar", size="lg", subtitle="Captación, bajada de precio o cierre de " ~ brand_name) %}
 <form method="POST" action="/commercial-results/closings" data-once>
+  <input type="hidden" name="return_kind" value="{{ records_kind or '' }}">
   <div class="p-4 sm:p-6 space-y-4">
+    {# Primer campo: el tipo; con un chip activo viene elegido ese tipo #}
+    <div>
+      <label for="closing_kind" class="block text-sm font-medium text-gray-700 mb-1">Tipo <span class="text-red-500" aria-hidden="true">*</span></label>
+      <select id="closing_kind" name="kind" required class="{{ ui.input_class }}" aria-describedby="closing_kind_help">
+        <option value=""{% if not records_kind %} selected{% endif %}>Elige el tipo</option>
+        {% for k in record_kinds %}
+        <option value="{{ k }}"{% if k == records_kind %} selected{% endif %}>{{ record_labels[k] }}</option>
+        {% endfor %}
+      </select>
+      <p id="closing_kind_help" class="text-xs text-gray-500 mt-1">Cuenta en la métrica del mismo nombre del agente</p>
+    </div>
+
     {% if closing_agent_groups %}
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
       <div>
@@ -147,10 +205,10 @@
           </optgroup>
           {% endfor %}
         </select>
-        <p id="closing_agent_help" class="text-xs text-gray-500 mt-1">De cualquier empresa: el cierre cuenta en la suya</p>
+        <p id="closing_agent_help" class="text-xs text-gray-500 mt-1">De cualquier empresa: cuenta en la suya</p>
       </div>
       <div>
-        <label for="closing_agent_2" class="block text-sm font-medium text-gray-700 mb-1">Agente 2 <span class="text-gray-400 font-normal">(opcional, si cerraron entre dos)</span></label>
+        <label for="closing_agent_2" class="block text-sm font-medium text-gray-700 mb-1">Agente 2 <span class="text-gray-400 font-normal">(opcional, si fue entre dos)</span></label>
         <select id="closing_agent_2" name="agent_id_2" class="{{ ui.input_class }}" aria-describedby="closing_agent_2_help">
           <option value="">Ninguno</option>
           {% for group in closing_agent_groups %}
@@ -159,16 +217,16 @@
           </optgroup>
           {% endfor %}
         </select>
-        <p id="closing_agent_2_help" class="text-xs text-gray-500 mt-1">El cierre cuenta para los dos agentes. Puede ser un agente de cualquier empresa.</p>
+        <p id="closing_agent_2_help" class="text-xs text-gray-500 mt-1">Cuenta para los dos agentes. Puede ser un agente de cualquier empresa.</p>
       </div>
     </div>
     {% else %}
-    {{ ui.banner('No hay agentes activos', 'amber', 'Da de alta un agente para poder registrarle cierres.') }}
+    {{ ui.banner('No hay agentes activos', 'amber', 'Da de alta un agente para poder registrarle captaciones, bajadas o cierres.') }}
     {% endif %}
 
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
       <div>
-        <label for="closing_date" class="block text-sm font-medium text-gray-700 mb-1">Fecha del cierre <span class="text-red-500" aria-hidden="true">*</span></label>
+        <label for="closing_date" class="block text-sm font-medium text-gray-700 mb-1">Fecha <span class="text-red-500" aria-hidden="true">*</span></label>
         <input type="date" id="closing_date" name="closed_on" required
                value="{{ today.isoformat() }}" max="{{ today.isoformat() }}"
                class="{{ ui.input_class }}" aria-describedby="closing_date_help">
@@ -219,17 +277,19 @@
     {{ ui.field("notes", "Nota", type="textarea", optional_label=True, id="closing_notes",
                 placeholder="Notaría, comprador, comisión…") }}
   </div>
-  {{ ui.modal_footer(submit_label="Registrar cierre", submit_attrs=('' if closing_agent_groups else 'disabled')) }}
+  {{ ui.modal_footer(submit_label="Registrar", submit_attrs=('' if closing_agent_groups else 'disabled')) }}
 </form>
 {% endcall %}
 
 {# ---------------------------------------------------------------- Borrado #}
-{% call ui.modal("deleteClosingModal", "¿Eliminar el cierre?", size="md") %}
+{# Título y textos según el tipo de la fila (data-* del botón) #}
+{% call ui.modal("deleteClosingModal", "¿Eliminar el registro?", size="md") %}
 <form method="POST" action="" id="deleteClosingForm" data-once>
+  <input type="hidden" name="return_kind" value="{{ records_kind or '' }}">
   <div class="p-4 sm:p-6 space-y-2">
     <p class="text-sm font-medium text-gray-900" id="deleteClosingLabel"></p>
-    <p class="hidden text-sm font-medium text-gray-900" id="deleteClosingShared">Es un cierre compartido: se quitará a los dos agentes.</p>
-    <p class="text-sm text-gray-700">Dejará de contar en la métrica Cierres, también en los períodos ya congelados. Esta acción no se puede deshacer.</p>
+    <p class="hidden text-sm font-medium text-gray-900" id="deleteClosingShared">Es compartido entre dos agentes: se quitará a los dos.</p>
+    <p class="text-sm text-gray-700" id="deleteClosingMetric"></p>
   </div>
   {{ ui.modal_footer(submit_label="Eliminar", submit_variant="danger") }}
 </form>
@@ -241,7 +301,9 @@
     var btn = e.target.closest('[data-delete-closing]');
     if (!btn) return;
     document.getElementById('deleteClosingForm').setAttribute('action', btn.getAttribute('data-delete-closing'));
+    document.getElementById('deleteClosingModalTitle').textContent = btn.getAttribute('data-closing-title');
     document.getElementById('deleteClosingLabel').textContent = btn.getAttribute('data-closing-label');
+    document.getElementById('deleteClosingMetric').textContent = btn.getAttribute('data-closing-metric');
     document.getElementById('deleteClosingShared').classList.toggle('hidden', !btn.hasAttribute('data-closing-shared'));
     UI.openModal('deleteClosingModal', btn);
   });
@@ -261,7 +323,7 @@
     sync();
   })();
 
-  // Propiedad del cierre: filtrado en el navegador sobre el inventario de la empresa
+  // Propiedad del registro: filtrado en el navegador sobre el inventario de la empresa
   (function () {
     var input = document.getElementById('closing_property_search');
     if (!input) return;

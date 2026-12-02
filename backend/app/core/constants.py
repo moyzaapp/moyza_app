@@ -210,6 +210,50 @@ class BusinessType:
         return value in cls.values()
 
 
+class ManualResultKind:
+    """Tipo de un resultado registrado a mano por el admin (`closings.kind`).
+
+    PLAN_CAPTACIONES_BAJADAS_MANUALES.md: además de los cierres, el admin
+    registra captaciones y bajadas de precio con el mismo mecanismo (un
+    registro por operación y agente). Cada tipo alimenta un indicador de
+    Rendimiento (`INDICATORS`); `performance_report_service.MANUAL_INDICATORS`
+    decide qué indicadores se cuentan con estos registros.
+    """
+    CAPTACION = "captacion"
+    BAJADA = "bajada"
+    CIERRE = "cierre"
+
+    LABELS = {
+        CAPTACION: "Captación",
+        BAJADA: "Bajada de precio",
+        CIERRE: "Cierre",
+    }
+
+    # Tipo -> clave del indicador de Rendimiento que cuenta sus registros
+    INDICATORS = {
+        CAPTACION: "captaciones_crm",
+        BAJADA: "bajadas",
+        CIERRE: "cierres",
+    }
+
+    @classmethod
+    def values(cls) -> tuple[str, ...]:
+        # Tupla ordenada: es también el orden de las opciones del modal
+        return (cls.CAPTACION, cls.BAJADA, cls.CIERRE)
+
+    @classmethod
+    def is_valid(cls, value: str | None) -> bool:
+        return value in cls.values()
+
+    @classmethod
+    def label(cls, value: str) -> str:
+        return cls.LABELS.get(value, value or "")
+
+    @classmethod
+    def indicator(cls, value: str) -> str:
+        return cls.INDICATORS[value]
+
+
 class ElevatorPreference:
     """Ascensor en el perfil del comprador (PLAN_PERFIL_ZONAS.md, fase C).
 
@@ -350,6 +394,12 @@ class AlertStatus:
     IN_PROGRESS = "IN_PROGRESS"
     COMPLETED = "COMPLETED"
     CANCELLED = "CANCELLED"
+    # En reserva (PLAN_RESERVA_COMPRADORES.md D2): comprador apartado a
+    # propósito. Ni abierta ni cerrada: fuera de la cola, de «Sin gestionar»,
+    # de R1/R3, del badge y de los recordatorios; dentro del cruce con
+    # propiedades nuevas, de la reasignación, de la baja de agentes y de los
+    # duplicados. Lo cambia solo `alert_reserve_service`.
+    RESERVED = "RESERVED"
 
     @classmethod
     def values(cls):
@@ -358,6 +408,7 @@ class AlertStatus:
             cls.IN_PROGRESS,
             cls.COMPLETED,
             cls.CANCELLED,
+            cls.RESERVED,
         }
 
     @classmethod
@@ -409,6 +460,17 @@ class FollowUpActionType:
     # Etapas que cierran la alerta automáticamente al registrarlas
     CLOSING_STAGES = {"CERRADO", "SIN_INTERES", "SIN_SOLVENCIA_ECONOMICA", "NO_APTO_PROPIETARIO"}
 
+    # Reserva (PLAN_RESERVA_COMPRADORES.md D1): aparta la alerta
+    # (`AlertStatus.RESERVED`) sin cerrarla. Nota obligatoria (el motivo) y
+    # perfil completo obligatorio; solo en operaciones con perfil (Venta).
+    # Cuenta como gestión real y no avanza la etapa visible (orden 0, como
+    # «Sin respuesta»). Sobre una alerta ya reservada = «Seguir en reserva».
+    EN_RESERVA = "EN_RESERVA"
+    RESERVE_STAGES = {"EN_RESERVA"}
+
+    # Etapas con nota obligatoria: los cierres y la reserva
+    NOTE_REQUIRED_STAGES = CLOSING_STAGES | RESERVE_STAGES
+
     # Nota automática del sistema (PLAN_ASIGNACION_ALERTAS.md §2.2): la escribe
     # la reasignación, nunca el formulario de seguimiento (no está en
     # STAGE_ORDER, así que `is_valid` la rechaza). No avanza etapa y no cuenta
@@ -424,6 +486,12 @@ class FollowUpActionType:
     # gestión (no desbloquea la cola, no permite cerrar, no marca actividad ni
     # saca al comprador de "sin gestionar"). `property_id` guarda qué se envió.
     PROPIEDAD_ENVIADA = "PROPIEDAD_ENVIADA"
+
+    # Vuelta de la reserva (PLAN_RESERVA_COMPRADORES.md D3 y D4): la escribe
+    # `alert_reserve_service.wake`, nunca el formulario (no está en
+    # STAGE_ORDER). Acción del sistema que el agente sí ve: no cuenta como
+    # gestión, así el reloj «Sin gestionar» corre desde el nuevo `assigned_at`.
+    RETOMADA = "RETOMADA"
 
     # Asociar o cambiar la propiedad de una búsqueda (PLAN_ALERTA_SIN_REFERENCIA.md).
     # Lo escribe la ruta /alerts/{id}/link-property, nunca el formulario de
@@ -444,20 +512,20 @@ class FollowUpActionType:
     # decisión 2): sin los mínimos del perfil (buyer_matching.missing_profile_fields;
     # PLAN_PERFIL_ZONAS.md) no se pueden registrar. Sin respuesta y los cierres negativos sí se registran sin
     # perfil (decisión 3); Contactado lleva el perfil dentro.
-    PROFILE_REQUIRED_STAGES = {"VISITA_PROGRAMADA", "OFERTA", "CERRADO"}
+    PROFILE_REQUIRED_STAGES = {"VISITA_PROGRAMADA", "OFERTA", "CERRADO", "EN_RESERVA"}
 
     # Acciones que no avanzan la etapa de progresión visible
-    REPEATABLE_ACTIONS = {"SIN_RESPUESTA", "PROPIEDAD_ASOCIADA", "PERFIL_GUARDADO"}
+    REPEATABLE_ACTIONS = {"SIN_RESPUESTA", "PROPIEDAD_ASOCIADA", "PERFIL_GUARDADO", "EN_RESERVA"}
 
     # Acciones del sistema: se muestran en el historial pero no son seguimientos
     # (no cuentan como gestión en ningún indicador: cola, cierre, etapa,
     # actividad, "sin gestionar", agenda, avisos, duplicados)
-    SYSTEM_ACTIONS = {"REASIGNADA", "PROPIEDAD_ENVIADA"}
+    SYSTEM_ACTIONS = {"REASIGNADA", "PROPIEDAD_ENVIADA", "RETOMADA"}
 
     # Acciones del sistema que el agente sí ve en su historial (desde su
     # asignación): las registra él mismo. La nota de reasignación la sigue
     # viendo solo el admin (alert_view.visible_follow_ups).
-    AGENT_VISIBLE_SYSTEM_ACTIONS = {"PROPIEDAD_ENVIADA"}
+    AGENT_VISIBLE_SYSTEM_ACTIONS = {"PROPIEDAD_ENVIADA", "RETOMADA"}
 
     # Orden numérico de las etapas de progresión. Las heredadas conservan un
     # orden coherente para los historiales antiguos: Primera llamada por debajo
@@ -473,6 +541,7 @@ class FollowUpActionType:
         "SIN_SOLVENCIA_ECONOMICA": 5,
         "NO_APTO_PROPIETARIO": 5,
         "SIN_RESPUESTA": 0,
+        "EN_RESERVA": 0,
     }
 
     @classmethod
@@ -490,6 +559,8 @@ class FollowUpActionType:
             cls.NO_APTO_PROPIETARIO: "No apto para el propietario",
             cls.REASIGNADA: "Reasignada",
             cls.PROPIEDAD_ENVIADA: "Propiedad enviada",
+            cls.EN_RESERVA: "En reserva",
+            cls.RETOMADA: "Vuelve de reserva",
             cls.PROPIEDAD_ASOCIADA: "Propiedad asociada",
             cls.PERFIL_GUARDADO: "Perfil guardado",
             # Etiquetas heredadas para registros antiguos
@@ -521,9 +592,16 @@ class FollowUpActionType:
         ]
 
     @classmethod
+    def reserve_stages(cls):
+        """Reserva (PLAN_RESERVA_COMPRADORES.md D1): grupo propio del formulario."""
+        return [
+            (cls.EN_RESERVA, "En reserva"),
+        ]
+
+    @classmethod
     def ordered_stages(cls):
         """Todas las etapas en orden para el formulario."""
-        return cls.progression_stages() + cls.closing_stages()
+        return cls.progression_stages() + cls.reserve_stages() + cls.closing_stages()
 
     @classmethod
     def stage_badge_color(cls, value: str) -> str:
@@ -538,9 +616,13 @@ class FollowUpActionType:
             "SIN_INTERES": "bg-red-100 text-red-700",
             "SIN_SOLVENCIA_ECONOMICA": "bg-red-100 text-red-700",
             "NO_APTO_PROPIETARIO": "bg-red-100 text-red-700",
+            # Reserva: morado = «en reserva» (tokens.md)
+            "EN_RESERVA": "bg-purple-100 text-purple-700",
             # Nota del sistema: neutro, no es una etapa
             "REASIGNADA": "bg-gray-100 text-gray-700",
             "PROPIEDAD_ENVIADA": "bg-gray-100 text-gray-700",
+            # Vuelta de la reserva por una propiedad nueva: violet
+            "RETOMADA": "bg-violet-100 text-violet-700",
             # Gestión que no es etapa: informativo
             "PROPIEDAD_ASOCIADA": "bg-blue-100 text-blue-700",
             "PERFIL_GUARDADO": "bg-blue-100 text-blue-700",

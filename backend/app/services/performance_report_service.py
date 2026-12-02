@@ -22,8 +22,11 @@ PLAN_RESULTADOS_COMERCIALES.md. Reglas:
   ni alquiler cuenta en el total ("otros") pero en ningún tipo.
 - Cierres = registros de `closings` que mete el admin a mano
   (PLAN_CIERRES_MANUALES_Y_DIRECCIONES.md §2.1), no los seguimientos
-  «Cerrado» de las alertas. Si se registra o borra uno en un período ya
-  congelado, `refresh_closings_snapshot` recalcula sus columnas.
+  «Cerrado» de las alertas. Captaciones y bajadas, mientras estén en
+  `MANUAL_INDICATORS` (PLAN_CAPTACIONES_BAJADAS_MANUALES.md), también: los
+  registros de `closings` de su tipo (`Closing.kind`), y no las propiedades
+  ni el histórico de precios del CRM. Si se registra o borra uno en un
+  período ya congelado, `refresh_manual_snapshot` recalcula sus columnas.
 - Períodos semana, mes y año. El período en curso se calcula en vivo; uno
   pasado se lee de su snapshot congelado si existe.
 - Las métricas con objetivo dependen del período (`PerformanceObjectives`).
@@ -44,6 +47,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 from sqlalchemy.orm import joinedload
 
+from app.core.constants import ManualResultKind
 from app.core.constants import PerformanceObjectives
 from app.core.constants import PeriodType
 from app.models.agent import Agent
@@ -73,10 +77,31 @@ BREAKDOWN_KEYS = {
     "cierres": ("cierres_venta", "cierres_alquiler"),
 }
 
+# Indicadores que cuentan registros manuales de `closings` (indicador -> tipo
+# `Closing.kind`; PLAN_CAPTACIONES_BAJADAS_MANUALES.md, D2). Es el interruptor:
+# mientras un indicador esté aquí, solo cuenta lo que registra el admin y lo
+# automático no suma. Quitar una clave devuelve el cálculo automático de
+# `_indicator_spec` (propiedades del CRM o histórico de precios) sin
+# migración; los snapshots ya congelados conservan su cifra.
+MANUAL_INDICATORS = {
+    "captaciones_crm": ManualResultKind.CAPTACION,
+    "bajadas": ManualResultKind.BAJADA,
+    "cierres": ManualResultKind.CIERRE,
+}
+
+# Períodos de snapshot que se recalculan al registrar o borrar un resultado
+# manual: los del objetivo del indicador (cierres no tiene objetivo semanal)
+MANUAL_SNAPSHOT_PERIODS = {
+    "captaciones_crm": (PeriodType.WEEKLY, PeriodType.MONTHLY, PeriodType.YEARLY),
+    "bajadas": (PeriodType.WEEKLY, PeriodType.MONTHLY, PeriodType.YEARLY),
+    "cierres": (PeriodType.MONTHLY, PeriodType.YEARLY),
+}
+
 # Indicadores por agente sin filtrar por empresa: salen de las alertas que
 # lleva, de cualquier empresa (PLAN_LISTAS_AGENTES_POR_EMPRESA.md §3-2), y sus
-# claves de métricas. Captaciones y bajadas siguen por empresa de la propiedad
-# y cierres por empresa del cierre.
+# claves de métricas. Captaciones, bajadas y cierres siguen por empresa: la del
+# registro manual (o la de la propiedad si captaciones o bajadas vuelven a ser
+# automáticas).
 AGENT_WIDE_INDICATORS = ("contactos",)
 AGENT_WIDE_METRIC_KEYS = tuple(key for ind in AGENT_WIDE_INDICATORS for key in BREAKDOWN_KEYS[ind])
 
@@ -506,10 +531,21 @@ class PerformanceReportService:
         búsquedas sin propiedad (PLAN_ALERTA_SIN_REFERENCIA.md) y las alertas
         de cualquier empresa (PLAN_LISTAS_AGENTES_POR_EMPRESA.md §3-2): sin
         columna de empresa (None), `_scoped_indicator_query` no filtra por
-        ella. Captaciones y bajadas son de la propiedad. Cierres, de los
-        registros manuales de `closings` (agente, empresa, fecha y tipo
-        propios; la propiedad es opcional).
+        ella. Los indicadores de `MANUAL_INDICATORS` (cierres y, mientras
+        estén ahí, captaciones y bajadas) cuentan los registros manuales de
+        `closings` de su tipo (agente, empresa, fecha y operación propios; la
+        propiedad es opcional). Fuera del interruptor, captaciones y bajadas
+        son de la propiedad (specs automáticas, se conservan para volver).
         """
+        if indicator in MANUAL_INDICATORS:
+            manual_kind = MANUAL_INDICATORS[indicator]
+
+            def build(query):
+                # `closed_on` es una fecha: frente a los límites del período
+                # (00:00:00 y 23:59:59) entra el día entero
+                return query.select_from(Closing).filter(Closing.kind == manual_kind)
+            return Closing.agent_id, Closing.closed_on, Closing.business_type, Closing.company_id, build
+
         if indicator == "contactos":
             def build(query):
                 return query.select_from(PropertyAlert)
@@ -531,13 +567,6 @@ class PerformanceReportService:
             return (Property.agent_id, PropertyPriceHistory.created_at, Property.business_type,
                     Property.company_id, build)
 
-        if indicator == "cierres":
-            def build(query):
-                # `closed_on` es una fecha: frente a los límites del período
-                # (00:00:00 y 23:59:59) entra el día entero
-                return query.select_from(Closing)
-            return Closing.agent_id, Closing.closed_on, Closing.business_type, Closing.company_id, build
-
         raise ValueError(f"Indicador desconocido: {indicator}")
 
     def _scoped_indicator_query(self, spec, query, agent_ids, period_start: datetime, period_end: datetime):
@@ -551,7 +580,7 @@ class PerformanceReportService:
         agent_col, date_col, _type_col, company_col, build = spec
         company_id = self._require_company()
         if isinstance(date_col.type, Date):
-            # Columna de fecha sin hora (cierres): se compara con días, no con instantes
+            # Columna de fecha sin hora (registros manuales): se compara con días, no con instantes
             period_start, period_end = period_start.date(), period_end.date()
         query = build(query).filter(
             agent_col.in_(list(agent_ids)),
@@ -782,18 +811,19 @@ class PerformanceReportService:
             options = (joinedload(PropertyAlert.property).joinedload(Property.company),
                        joinedload(PropertyAlert.buyer), joinedload(PropertyAlert.company))
             id_col = PropertyAlert.id
+        elif indicator in MANUAL_INDICATORS:
+            # Registros manuales (cierres y, mientras sean manuales, captaciones y bajadas)
+            entities = (Closing, kind)
+            options = (joinedload(Closing.property), joinedload(Closing.shared_with_agent))
+            id_col = Closing.id
         elif indicator == "captaciones_crm":
             entities = (Property, kind)
             options = ()
             id_col = Property.id
-        elif indicator == "bajadas":
+        else:  # bajadas automáticas
             entities = (PropertyPriceHistory, Property, kind)
             options = ()
             id_col = PropertyPriceHistory.id
-        else:  # cierres
-            entities = (Closing, kind)
-            options = (joinedload(Closing.property), joinedload(Closing.shared_with_agent))
-            id_col = Closing.id
 
         query = self._scoped_indicator_query(
             spec, self.db.query(*entities).options(*options), [agent_id], period_start, period_end,
@@ -883,6 +913,24 @@ class PerformanceReportService:
                 ),
             }
 
+        if indicator in MANUAL_INDICATORS:
+            # Registro manual (cierre, captación o bajada; PLAN_CAPTACIONES_BAJADAS_MANUALES.md)
+            closing, kind = row
+            return {
+                "id": closing.id,
+                "manual": True,
+                # Tipo de registro (`ManualResultKind`) y su etiqueta
+                "record_kind": closing.kind,
+                "record_label": ManualResultKind.label(closing.kind),
+                # Fecha sin hora (date): el panel y el CSV la pintan sin hora
+                "date": closing.closed_on,
+                "kind": kind,
+                "notes": closing.notes,
+                # Registro compartido (PLAN_CIERRES_DOS_AGENTES.md): nombre del otro agente
+                "shared_with": closing.shared_with_agent.name if closing.shared_with_agent else None,
+                **self._property_fields(closing.property),
+            }
+
         if indicator == "captaciones_crm":
             prop, kind = row
             return {
@@ -894,28 +942,16 @@ class PerformanceReportService:
                 **self._property_fields(prop),
             }
 
-        if indicator == "bajadas":
-            change, prop, kind = row
-            return {
-                "id": change.id,
-                "date": change.created_at,
-                "kind": kind,
-                "old_price": change.old_price,
-                "new_price": change.new_price,
-                "reason": change.reason,
-                **self._property_fields(prop),
-            }
-
-        closing, kind = row
+        # Bajadas automáticas (fuera de `MANUAL_INDICATORS`)
+        change, prop, kind = row
         return {
-            "id": closing.id,
-            # Fecha sin hora (date): el panel y el CSV la pintan sin hora
-            "date": closing.closed_on,
+            "id": change.id,
+            "date": change.created_at,
             "kind": kind,
-            "notes": closing.notes,
-            # Cierre compartido (PLAN_CIERRES_DOS_AGENTES.md): nombre del otro agente
-            "shared_with": closing.shared_with_agent.name if closing.shared_with_agent else None,
-            **self._property_fields(closing.property),
+            "old_price": change.old_price,
+            "new_price": change.new_price,
+            "reason": change.reason,
+            **self._property_fields(prop),
         }
 
     def indicator_rows(
@@ -1013,6 +1049,18 @@ class PerformanceReportService:
                 f"{label} = contactos registrados por {name} en sus alertas de cualquier empresa: "
                 f"alertas de comprador cuyo agente actual es {name}, de tipo venta o alquiler, "
                 f"creadas {dates}. Las de otra empresa cuentan también en {brand} y llevan su distintivo."
+            )
+        if indicator == "captaciones_crm" and indicator in MANUAL_INDICATORS:
+            return (
+                f"{label} = captaciones registradas por el administrador en {brand} a nombre de "
+                f"{name}, con fecha {dates}. El tipo es el que se indicó al registrarla. Una "
+                f"captación compartida con otro agente cuenta entera para cada uno."
+            )
+        if indicator == "bajadas" and indicator in MANUAL_INDICATORS:
+            return (
+                f"{label} = bajadas de precio registradas por el administrador en {brand} a nombre "
+                f"de {name}, con fecha {dates}. El tipo es el que se indicó al registrarla. Una "
+                f"bajada compartida con otro agente cuenta entera para cada uno."
             )
         if indicator == "captaciones_crm":
             return (
@@ -1249,28 +1297,33 @@ class PerformanceReportService:
         for agent in agents:
             self.freeze_report(agent.id, period_type, period_start, period_end)
 
-    def refresh_closings_snapshot(self, agent_id: int, closed_on: date) -> list:
-        """Recalcula los cierres de los snapshots congelados que contienen `closed_on`.
+    def refresh_manual_snapshot(self, indicator: str, agent_id: int, day: date) -> list:
+        """Recalcula un indicador manual en los snapshots congelados que contienen `day`.
 
-        Se llama al registrar o borrar un cierre (decisión §4.4 de
-        PLAN_CIERRES_MANUALES_Y_DIRECCIONES.md): si el mes y/o el año de esa
-        fecha ya están congelados para el agente en la empresa del servicio,
-        se actualizan solo `cierres`, `cierres_venta` y `cierres_alquiler`; el
-        resto del snapshot (y `locked_at`) no se toca. La semana no tiene
-        objetivo de cierres y no se recalcula. Devuelve los snapshots tocados.
+        Se llama al registrar o borrar un resultado manual (cierre, captación o
+        bajada; decisión §4.4 de PLAN_CIERRES_MANUALES_Y_DIRECCIONES.md y
+        PLAN_CAPTACIONES_BAJADAS_MANUALES.md §3.2): en los períodos de
+        `MANUAL_SNAPSHOT_PERIODS` (cierres, mes y año; captaciones y bajadas,
+        también la semana) ya congelados para el agente en la empresa del
+        servicio, se actualizan solo las tres columnas del indicador (total,
+        venta y alquiler); el resto del snapshot (y `locked_at`) no se toca.
+        Un indicador fuera de `MANUAL_INDICATORS` (cálculo automático) no se
+        recalcula. Devuelve los snapshots tocados.
         """
         self._require_company()
-        day = datetime(closed_on.year, closed_on.month, closed_on.day)
-        sale_key, rent_key = BREAKDOWN_KEYS["cierres"]
+        if indicator not in MANUAL_INDICATORS:
+            return []
+        moment = datetime(day.year, day.month, day.day)
+        sale_key, rent_key = BREAKDOWN_KEYS[indicator]
         touched = []
-        for period_type in (PeriodType.MONTHLY, PeriodType.YEARLY):
-            start = self.normalize_start(period_type, day)
+        for period_type in MANUAL_SNAPSHOT_PERIODS[indicator]:
+            start = self.normalize_start(period_type, moment)
             report = self.get_report(agent_id, period_type, start)
             if report is None or not report.is_locked:
                 continue
             _, end = self.period_bounds(period_type, start)
-            counts = self.grouped_counts("cierres", start, end, [agent_id]).get((agent_id, None), _empty_counts())
-            report.cierres = counts[SALE] + counts[RENT] + counts[OTHER]
+            counts = self.grouped_counts(indicator, start, end, [agent_id]).get((agent_id, None), _empty_counts())
+            setattr(report, indicator, counts[SALE] + counts[RENT] + counts[OTHER])
             setattr(report, sale_key, counts[SALE])
             setattr(report, rent_key, counts[RENT])
             report.updated_at = datetime.utcnow()

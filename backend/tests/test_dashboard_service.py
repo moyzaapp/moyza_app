@@ -150,6 +150,17 @@ def _prop(ctx, company, agent, business_type="Venta", entry=None, title="PYTEST-
     return prop
 
 
+def _captacion(ctx, company, agent, business_type="Venta", entry=None):
+    """Captación registrada a mano (PLAN_CAPTACIONES_BAJADAS_MANUALES.md): la
+    métrica cuenta el registro de `closings`, no la fecha de entrada al mercado."""
+    from app.models.closing import Closing
+    prop = _prop(ctx, company, agent, business_type, entry=entry)
+    ctx.db.add(Closing(company_id=company.id, agent_id=agent.id, kind="captacion", business_type=business_type,
+                       closed_on=entry.date(), property_id=prop.id))
+    ctx.db.flush()
+    return prop
+
+
 def _visit(ctx, prop, agent, created_at, companion=None):
     from app.models.property_visit import PropertyVisit
     visit = PropertyVisit(property_id=prop.id, visitor_name="PYTEST", agent_id=agent.id,
@@ -172,13 +183,13 @@ def test_kpis_delta_objetivo_y_ranking(ctx):
     prev = svc.previous_period(week, now=NOW)
 
     # Esta semana: 2 captaciones de Laura (venta + alquiler), 1 la semana anterior
-    _prop(ctx, ctx.moyza, ctx.laura, "Venta", entry=week.start + timedelta(days=1))
-    _prop(ctx, ctx.moyza, ctx.laura, "Alquiler", entry=week.start + timedelta(days=2))
-    _prop(ctx, ctx.moyza, ctx.laura, "Venta", entry=prev.start + timedelta(days=1))
+    _captacion(ctx, ctx.moyza, ctx.laura, "Venta", entry=week.start + timedelta(days=1))
+    _captacion(ctx, ctx.moyza, ctx.laura, "Alquiler", entry=week.start + timedelta(days=2))
+    _captacion(ctx, ctx.moyza, ctx.laura, "Venta", entry=prev.start + timedelta(days=1))
     # En MOES no cuenta en MOYZA
-    _prop(ctx, ctx.moes, ctx.laura, "Venta", entry=week.start + timedelta(days=1))
+    _captacion(ctx, ctx.moes, ctx.laura, "Venta", entry=week.start + timedelta(days=1))
     # Carlos: 1 captación
-    _prop(ctx, ctx.moyza, ctx.carlos, "Venta", entry=week.start + timedelta(days=1))
+    _captacion(ctx, ctx.moyza, ctx.carlos, "Venta", entry=week.start + timedelta(days=1))
 
     _target(ctx, ctx.laura, ctx.moyza, week, target_captaciones_crm=4, target_bajadas=2)
     _target(ctx, ctx.carlos, ctx.moyza, week, target_captaciones_crm=1, target_bajadas=1)
@@ -312,7 +323,7 @@ def test_admin_home_kpis_equipo_cumplimiento_y_atencion(ctx):
     svc = DashboardService(ctx.db, ctx.moyza.id)
     now = datetime.utcnow()
     week = svc.period("WEEKLY", "")
-    prop = _prop(ctx, ctx.moyza, ctx.carlos, entry=week.start + timedelta(minutes=1))
+    prop = _captacion(ctx, ctx.moyza, ctx.carlos, entry=week.start + timedelta(minutes=1))
     # Visita con acompañante: 1 para el equipo, 1 hoja para cada agente
     _visit(ctx, prop, ctx.laura, max(week.start, now - timedelta(minutes=1)), companion=ctx.carlos)
     _target(ctx, ctx.carlos, ctx.moyza, week, target_captaciones_crm=1, target_bajadas=2)

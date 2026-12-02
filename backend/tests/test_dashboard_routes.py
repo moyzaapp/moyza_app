@@ -90,6 +90,7 @@ def setup():
     """Captador (MOYZA y MOES) y visitante (MOYZA) con sus usuarios; un usuario sin ficha."""
     from app.db.session import SessionLocal
     from app.models.agent import Agent
+    from app.models.closing import Closing
     from app.models.company import Company
     from app.models.property import Property
     from app.models.role import Role
@@ -122,6 +123,11 @@ def setup():
     moes_prop = Property(title=f"{TAG} PROP MOES", company_id=moes.id, agent_id=owner.id,
                          business_type="Alquiler", market_entry_date=datetime.utcnow(), status="Activa")
     db.add_all([moyza_prop, moes_prop])
+    db.flush()
+    # Captación registrada a mano en MOES (PLAN_CAPTACIONES_BAJADAS_MANUALES.md):
+    # sale en la actividad reciente del Inicio de MOES
+    db.add(Closing(company_id=moes.id, agent_id=owner.id, kind="captacion", business_type="Alquiler",
+                   closed_on=datetime.utcnow().date(), property_id=moes_prop.id))
     db.commit()
 
     data = {"owner_id": owner.id, "visitor_id": visitor.id, "moyza_prop": moyza_prop.id, "moes_prop": moes_prop.id,
@@ -138,6 +144,7 @@ def setup():
     if visit_ids:
         db.query(VisitAuditLog).filter(VisitAuditLog.visit_id.in_(visit_ids)).delete(synchronize_session=False)
         db.query(PropertyVisit).filter(PropertyVisit.id.in_(visit_ids)).delete(synchronize_session=False)
+    db.query(Closing).filter(Closing.agent_id == owner.id).delete(synchronize_session=False)
     db.query(Property).filter(Property.id.in_(prop_ids)).delete(synchronize_session=False)
     db.query(User).filter(User.id.in_(user_ids)).delete(synchronize_session=False)
     db.query(Agent).filter(Agent.email.in_([OWNER_EMAIL, VISITOR_EMAIL])).delete(synchronize_session=False)

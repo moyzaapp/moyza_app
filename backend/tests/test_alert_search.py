@@ -261,6 +261,13 @@ def test_etapas_heredadas_fuera_del_formulario_pero_con_etiqueta_y_orden():
     assert FollowUpActionType.stage_badge_color("CALIFICADO") == "bg-indigo-100 text-indigo-700"
     assert [v for v, _ in FollowUpActionType.progression_stages()] == [
         "SIN_RESPUESTA", "CONTACTADO", "VISITA_PROGRAMADA", "OFERTA"]
+    # Reserva (PLAN_RESERVA_COMPRADORES.md D1): grupo propio, válida, nota y perfil obligatorios
+    assert [v for v, _ in FollowUpActionType.reserve_stages()] == ["EN_RESERVA"]
+    assert FollowUpActionType.is_valid("EN_RESERVA") and not FollowUpActionType.is_valid("RETOMADA")
+    assert "EN_RESERVA" in FollowUpActionType.NOTE_REQUIRED_STAGES
+    assert "EN_RESERVA" in FollowUpActionType.PROFILE_REQUIRED_STAGES
+    assert "EN_RESERVA" in FollowUpActionType.REPEATABLE_ACTIONS
+    assert "RETOMADA" in FollowUpActionType.SYSTEM_ACTIONS and "RETOMADA" in FollowUpActionType.AGENT_VISIBLE_SYSTEM_ACTIONS
     # Orden coherente para los historiales antiguos
     assert order["SIN_RESPUESTA"] < order["PRIMERA_LLAMADA"] < order["CONTACTADO"] == order["CALIFICADO"]
     assert order["CONTACTADO"] < order["VISITA_PROGRAMADA"] < order["OFERTA"] < order["CERRADO"]

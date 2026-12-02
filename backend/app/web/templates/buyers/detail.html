@@ -100,6 +100,12 @@
                               text="Contactar, perfil, propuesta y seguimientos quedan registrados en la alerta. Lo que guardes aquí va a esa alerta.") %}
                 {{ ui.button("Ir a la alerta", "secondary", href="/alerts/" ~ work_alert.id, extra="px-3 py-2 text-xs border-blue-300 text-blue-800") }}
             {% endcall %}
+            {% elif reserved_alert %}
+            {# En reserva (PLAN_RESERVA_COMPRADORES.md D8): se retoma en lugar de crear otra búsqueda #}
+            {% call ui.banner(buyer.name ~ " está en reserva" ~ ((" desde el " ~ (reserved_alert.reserved_at | madrid_dt('%d/%m/%Y'))) if reserved_alert.reserved_at else ""), "gray",
+                              text="Fuera de la cola y de los avisos; volverá solo cuando entre una propiedad nueva que encaje. Para gestionarlo ahora, retómalo desde su alerta #" ~ reserved_alert.id ~ ".") %}
+                {{ ui.button("Ir a la alerta", "secondary", href="/alerts/" ~ reserved_alert.id, extra="px-3 py-2 text-xs") }}
+            {% endcall %}
             {% else %}
             {% call ui.banner("Sin alerta abierta", "amber",
                               text=("Para contactarle, tomar su perfil y proponerle propiedades, crea su búsqueda y gestiónala ahora mismo: todo queda en el seguimiento." if not is_admin else "Para que un agente le contacte, tome su perfil y le proponga propiedades, crea su búsqueda y asígnala.")) %}
@@ -204,8 +210,13 @@
                         {% endfor %}
                     </div>
                     {% endif %}
+                    {% if reserved_alert %}
+                    <p class="text-sm text-gray-600">El comprador está en reserva: para cambiar el perfil, retómalo desde su alerta.</p>
+                    {{ ui.button("Ir a la alerta en reserva", "secondary", href="/alerts/" ~ reserved_alert.id, full_mobile=True) }}
+                    {% else %}
                     <p class="text-sm text-gray-600">Para {{ "cambiar" if criteria else "registrar" }} el perfil, crea su búsqueda: se toma en la alerta, al contactar con el comprador.</p>
                     {{ ui.button("Crear búsqueda", "primary", attrs='data-modal-open="createSearchModal"', full_mobile=True) }}
+                    {% endif %}
                 </div>
             </section>
             {% endif %}
@@ -245,7 +256,9 @@
                 {% if criteria.min_bedrooms is not none %}<span class="bg-blue-100 text-blue-700 text-xs px-2 py-1 rounded-full">≥ {{ criteria.min_bedrooms }} dorm.</span>{% endif %}
             </div>
 
-            {% if not work_alert %}
+            {% if reserved_alert %}
+            <p class="text-sm text-gray-600 mb-4">Para proponérselas, <a href="/alerts/{{ reserved_alert.id }}" class="font-medium text-blue-600 hover:text-blue-700 hover:underline underline-offset-2">retoma al comprador</a> desde su alerta en reserva.</p>
+            {% elif not work_alert %}
             <p class="text-sm text-gray-600 mb-4">Para proponérselas, <button type="button" data-modal-open="createSearchModal" class="font-medium text-blue-600 hover:text-blue-700 hover:underline underline-offset-2">crea su búsqueda</button>: las marcarás en su lista desde la alerta.</p>
             {% endif %}
 
@@ -363,6 +376,8 @@
                                         <span class="inline-flex px-2 py-1 rounded-full text-xs font-medium bg-blue-100 text-blue-800">En Proceso</span>
                                         {% elif alert.status == AlertStatus.COMPLETED %}
                                         <span class="inline-flex px-2 py-1 rounded-full text-xs font-medium bg-green-100 text-green-800">Completada</span>
+                                        {% elif alert.status == AlertStatus.RESERVED %}
+                                        <span class="inline-flex px-2 py-1 rounded-full text-xs font-medium bg-purple-100 text-purple-800">En reserva</span>
                                         {% else %}
                                         <span class="inline-flex px-2 py-1 rounded-full text-xs font-medium bg-gray-100 text-gray-800">{{ alert.status }}</span>
                                         {% endif %}
@@ -403,8 +418,8 @@
 
 {# Modal «Crear búsqueda» (alerta sin referencia) para este comprador (PLAN_FICHA_COMPRADOR_CONSULTA.md):
    solo sin alerta abierta. Al crearla se abre la alerta: ahí se contacta, se toma el perfil y se
-   proponen propiedades #}
-{% if not work_alert %}
+   proponen propiedades. Con una alerta en reserva tampoco (PLAN_RESERVA_COMPRADORES.md D8: se retoma) #}
+{% if not work_alert and not reserved_alert %}
 {% call ui.modal("createSearchModal", "Crear búsqueda", size="md", subtitle=buyer.name) %}
         <form method="POST" action="/alerts/create" id="createSearchForm" data-once data-loading-text="Creando…">
             <input type="hidden" name="buyer_id" value="{{ buyer.id }}">
