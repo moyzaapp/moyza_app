@@ -331,16 +331,22 @@ async def properties_page(
     # una pestaña "Resto de {empresa}" por cada una
     multi_company = is_unified_view(request) and len(company_ids) > 1
 
-    # Filtro por tarjeta: 'activas' (por defecto) | 'no_disponible' |
-    # 'revision' (propiedades nuevas por revisar, PLAN_REVISION_PROPIEDADES_NUEVAS.md §4.4-4).
-    # Por ahora no se ofrece una vista con todas las propiedades.
-    filtro = filtro if filtro in ("activas", "no_disponible", "revision") else "activas"
-
     # Solo el admin puede crear o eliminar propiedades
     can_create = is_admin(current_user)
     can_delete = can_create
 
     admin_view = is_admin(current_user)
+
+    # Filtro por tarjeta: 'activas' (por defecto) | 'no_disponible' |
+    # 'revision' (propiedades nuevas por revisar, PLAN_REVISION_PROPIEDADES_NUEVAS.md §4.4-4) |
+    # 'sin_agente' (solo admin: el ETL dejó la propiedad sin captador porque
+    # el del CRM no está en su diccionario, PLAN_PROPIEDAD_SIN_AGENTE_ETL.md §4;
+    # para un agente es un filtro desconocido).
+    # Por ahora no se ofrece una vista con todas las propiedades.
+    allowed_filters = ("activas", "no_disponible", "revision")
+    if admin_view:
+        allowed_filters += ("sin_agente",)
+    filtro = filtro if filtro in allowed_filters else "activas"
     agent = None if admin_view else get_agent_from_user(current_user, db)
 
     # La pestaña "Resto de propiedades" solo aplica a agentes: el admin ya ve
@@ -461,6 +467,9 @@ async def properties_page(
     active_count = base_query.filter(is_active).count()
     not_available_count = base_query.filter(is_not_available).count()
     review_count = base_query.filter(in_review).count()
+    # Sin agente (solo admin): no archivadas de la empresa activa sin captador,
+    # en cualquier estado
+    no_agent_count = base_query.filter(Property.agent_id.is_(None)).count() if admin_view else 0
 
     search = (request.query_params.get("search") or "").strip()
 
@@ -472,6 +481,8 @@ async def properties_page(
         filtered_query = filtered_query.filter(is_not_available)
     elif filtro == "revision":
         filtered_query = filtered_query.filter(in_review)
+    elif filtro == "sin_agente":
+        filtered_query = filtered_query.filter(Property.agent_id.is_(None))
 
     if search:
         pattern = f"%{search}%"
@@ -594,6 +605,7 @@ async def properties_page(
             "active_count": active_count,
             "not_available_count": not_available_count,
             "review_count": review_count,
+            "no_agent_count": no_agent_count,
             "filtro": filtro,
             "search": search,
             "can_create": can_create,
