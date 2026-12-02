@@ -47,7 +47,8 @@ Propiedades
 
 </div>
 
-{# Tarjetas: cada una filtra la tabla (Activas por defecto). En "Consultar teléfono" no hay
+{# Tarjetas: cada una filtra la tabla. Al entrar ninguna está marcada y la tabla enseña toda la
+   cartera (PLAN_CARTERA_COMPLETA_LISTADO.md D1, filtro == ''). En "Consultar teléfono" no hay
    tabla que filtrar y alejarían el formulario del pulgar en el móvil: no se pintan. #}
 {% if tab != 'phone_check' %}
 {# «Por revisar» (violet, propiedades nuevas; PLAN_REVISION_PROPIEDADES_NUEVAS.md §4.4-4): solo si hay alguna o es el filtro activo #}
@@ -178,7 +179,7 @@ Propiedades
    Vista unificada con varias empresas (PLAN_VISTA_UNIFICADA_AGENTES.md, fase D):
    "Mis propiedades" es de todas y hay un "Resto de {empresa}" por cada una
    (sin "Propiedades de {otra}": las dos son suyas). #}
-{% set ns = namespace(items=[("mine", "Mis propiedades" if not is_admin else "Propiedades de " ~ company_name, "/properties?tab=mine", active_count)]) %}
+{% set ns = namespace(items=[("mine", "Mis propiedades" if not is_admin else "Propiedades de " ~ company_name, "/properties?tab=mine", portfolio_count)]) %}
 {% if show_others_tab and others_tabs %}
 {% for ot in others_tabs %}
 {% set ns.items = ns.items + [("others:" ~ ot.id, "Resto de " ~ ot.name, "/properties?tab=others&company_id=" ~ ot.id, ot.count)] %}
@@ -216,10 +217,10 @@ Propiedades
 {% if selected_others_company %}
 {% set readonly_company_id = selected_others_company.id %}
 {% set readonly_tab_href = "/properties?tab=others&company_id=" ~ selected_others_company.id %}
-{% set readonly_empty_text = "No hay más propiedades activas en el inventario de " ~ selected_others_company.name %}
+{% set readonly_empty_text = "No hay más propiedades en cartera en el inventario de " ~ selected_others_company.name %}
 {% else %}
 {% set readonly_tab_href = "/properties?tab=others" %}
-{% set readonly_empty_text = "No hay más propiedades activas en el inventario de la empresa" %}
+{% set readonly_empty_text = "No hay más propiedades en cartera en el inventario de la empresa" %}
 {% endif %}
 {% include 'properties/table_others.html' %}
 
@@ -232,7 +233,7 @@ Propiedades
 {% set readonly_tab = "other_company" %}
 {% set readonly_company_id = selected_other_company.id %}
 {% set readonly_tab_href = "/properties?tab=other_company&company_id=" ~ selected_other_company.id %}
-{% set readonly_empty_text = "No hay propiedades activas en " ~ selected_other_company.name %}
+{% set readonly_empty_text = "No hay propiedades en cartera en " ~ selected_other_company.name %}
 {% include 'properties/table_others.html' %}
 
 {% else %}

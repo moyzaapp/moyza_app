@@ -117,6 +117,11 @@ class PropertyStatus:
     WITHDRAWN = "Retirada"
     ARCHIVED = "Archivada"
 
+    # En cartera: lo que el listado de Propiedades enseña sin filtro y lo que
+    # consulta "Consultar teléfono" (PLAN_CARTERA_COMPLETA_LISTADO.md). Las
+    # Activas marcadas "No disponible" en estado_inmueble también cuentan.
+    PORTFOLIO = (ACTIVE, RESERVED, PAUSED)
+
     @classmethod
     def values(cls):
         return {

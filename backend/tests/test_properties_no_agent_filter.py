@@ -183,8 +183,9 @@ def test_el_agente_no_ve_la_tarjeta_y_el_filtro_no_filtra(env):
 
     filtered = _list_html(env, env.ana_user, "sin_agente")
     assert CARD_HREF not in filtered
-    # Filtro desconocido: cae en «Activas» y lista sus propiedades
+    # Filtro desconocido: cae en toda la cartera (sin filtro,
+    # PLAN_CARTERA_COMPLETA_LISTADO.md D1) y lista sus propiedades
     assert "PYTEST-SINAG Piso Ana" in filtered
     assert "PYTEST-SINAG Sin agente MOYZA" not in filtered
-    assert 'name="filtro" value="activas"' in filtered
-    assert "Activas disponibles" in filtered
+    assert 'name="filtro"' not in filtered
+    assert "Toda la cartera" in filtered

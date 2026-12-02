@@ -7,7 +7,9 @@
 
   "Registrar visita" junto al título (sin columna nueva): se puede visitar
   cualquier propiedad de cualquier empresa (PLAN_VISITAS_OTRA_EMPRESA.md,
-  fase B); las filas ya son solo activas y disponibles.
+  fase B). Las filas son toda la cartera (Activa, Reservada y Pausada, también
+  las No disponibles; PLAN_CARTERA_COMPLETA_LISTADO.md D3): badge de estado y
+  marca "No disponible" (`is_available` de la fila).
 
   Sin readonly_address_visible (propiedades de una empresa a la que el
   usuario no pertenece) las filas llegan sin calle (address = None) y la
@@ -168,8 +170,11 @@
                 </td>
 
                 <td class="px-3 sm:px-6 py-3 sm:py-4">
-                    {% set status_tone = {'Activa': 'green', 'Pausada': 'amber', 'Vendida': 'red'}.get(property.status, 'gray') %}
-                    {{ ui.badge(property.status or '-', status_tone, dot=True) }}
+                    {% set status_tone = {'Activa': 'green', 'Reservada': 'blue', 'Pausada': 'amber', 'Vendida': 'red'}.get(property.status, 'gray') %}
+                    <div class="flex flex-wrap items-center gap-1.5">
+                        {{ ui.badge(property.status or '-', status_tone, dot=True, extra="whitespace-nowrap") }}
+                        {% if property.is_available is defined and not property.is_available %}{{ ui.badge("No disponible", "red", extra="whitespace-nowrap") }}{% endif %}
+                    </div>
                 </td>
 
                 <td data-sort-value="{{ property.agent_name or '' }}" class="px-3 sm:px-6 py-3 sm:py-4 text-sm text-gray-600">
@@ -185,7 +190,7 @@
             {% if search %}
             {{ ui.empty_state('No se encontraron propiedades para "' ~ search ~ '"', hint="Prueba con otro " ~ readonly_search_fields ~ ".", colspan=8) }}
             {% else %}
-            {{ ui.empty_state(readonly_empty_text or "No hay más propiedades activas en el inventario de la empresa", colspan=8) }}
+            {{ ui.empty_state(readonly_empty_text or "No hay más propiedades en cartera en el inventario de la empresa", colspan=8) }}
             {% endif %}
 
             {% endif %}

@@ -300,6 +300,11 @@ tomadas donde el plan dejaba margen y la sección «Estado» al final de este ar
 
 ## Estado (2026-11-24)
 
+**Nota 2026-12-02** (PLAN_CARTERA_COMPLETA_LISTADO.md, fase 1): el listado de Propiedades ya
+no entra con «Activas» marcada: sin filtro enseña toda la cartera y ninguna tarjeta está
+marcada. Las tarjetas (§4.4-4, «Por revisar» incluida) filtran y cuentan como antes, y
+«Quitar filtro» sale con cualquiera.
+
 **Implementado entero** (§4.1–§4.6, §6, §7) más el ajuste P7 (`market_entry_date`). Sin commits.
 
 Hecho:

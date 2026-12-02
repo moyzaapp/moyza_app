@@ -122,6 +122,12 @@ una sola sección sin cambiar de empresa.
 
 Terminado (2026-11-12), con agentes Opus 5.5 high, un commit por fase.
 
+**Nota 2026-12-02** (PLAN_CARTERA_COMPLETA_LISTADO.md, fase 1): «Mis propiedades» sin filtro
+y las pestañas «Resto de {empresa}» / «Propiedades de {otra}» enseñan toda la cartera
+(Activa, Reservada, Pausada, también las No disponibles); el contador de cada pestaña cuenta
+la cartera. Cada resultado de «Consultar teléfono» lleva «Ver en Propiedades» (en la vista
+unificada, a «Resto de {empresa}» con `company_id`).
+
 - **Fase A — hecha** (`8eed19f`): migración `f2u3v4i5e6w7` (`users.company_switch_enabled`,
   `users.primary_company_id`), `request.state.company_ids` / `unified_view`, `scope_*` con
   lista, sidebar sin selector, Editar usuario y alta con "Puede cambiar de empresa" y
