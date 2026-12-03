@@ -241,7 +241,7 @@ class TestResolvePrincipalLocked:
         4: signed_agent(4, has_signature=False),
     }
 
-    def resolve(self, form, current_companion=None):
+    def resolve(self, form, current_companion=None, fixed=1, signing=None):
         return resolve_visit_agents(
             form,
             is_admin_user=True,
@@ -249,10 +249,11 @@ class TestResolvePrincipalLocked:
             # El principal no se vuelve a validar: no está en la empresa
             lookup_agent=lambda agent_id: None,
             lookup_any_agent=self.AGENTS.get,
-            fixed_agent_id=1,
+            fixed_agent_id=fixed,
             principal_locked=True,
             require_companion_signature=True,
             current_companion_agent_id=current_companion,
+            signing_agent_id=signing,
         )
 
     def test_ignora_el_principal_del_form(self):
@@ -284,6 +285,13 @@ class TestResolvePrincipalLocked:
         form = {"visit_mode": "acompanado", "companion_agent_id": "1"}
         with pytest.raises(VisitAgentsError, match="distinto"):
             self.resolve(form)
+
+    def test_acompanante_igual_al_captador_que_firma(self):
+        """Visita antigua sin principal registrado: firma el captador y no puede acompañarse a sí mismo."""
+        form = {"visit_mode": "acompanado", "companion_agent_id": "2"}
+        with pytest.raises(VisitAgentsError, match="distinto"):
+            self.resolve(form, fixed=None, signing=2)
+        assert self.resolve({"visit_mode": "acompanado", "companion_agent_id": "1"}, fixed=None, signing=2) == (None, 1)
 
     def test_sin_bloqueo_no_exige_firma(self):
         """Visita sin firmar: como siempre, sin requisito de firma registrada."""

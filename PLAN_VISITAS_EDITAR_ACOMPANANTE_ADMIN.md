@@ -148,3 +148,9 @@ Fecha: 2026-12-02. Decidido «lo recomendado» por el usuario.
 - Tests: `docker exec moyza_backend python -m pytest tests/<archivo> -q -p no:warnings`.
   Fallos conocidos ajenos: `test_property_review_service.py` (2), `test_alerts_pagination.py`
   (1, cambio ajeno), `test_alert_assignment_routes::test_agente_no_puede_elegir_agente`.
+
+Ajuste posterior (2026-12-03): `resolve_visit_agents` recibe `signing_agent_id` y rechaza como
+acompañante a quien firma la ficha aunque la visita no tenga principal registrado (visitas antiguas:
+el captador); el select del admin excluye a `visit.signing_agent`. El paso de finalizar en la tablet
+sigue generando el primer PDF directamente: no hay ficha anterior que proteger y corre dentro de la
+transacción que completa la visita, así que no usa `replace_visit_sheet`.

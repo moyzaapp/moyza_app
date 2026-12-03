@@ -91,6 +91,7 @@ def resolve_visit_agents(
     principal_locked=False,
     require_companion_signature=False,
     current_companion_agent_id=None,
+    signing_agent_id=None,
 ):
     """Valida los agentes enviados en el form y devuelve (agent_id, companion_agent_id).
 
@@ -109,6 +110,9 @@ def resolve_visit_agents(
     - `require_companion_signature`: un acompañante distinto de
       `current_companion_agent_id` debe tener firma registrada en disco
       (decisión 3); el actual se conserva aunque no la tenga.
+    - `signing_agent_id`: quien firma la ficha cuando la visita no tiene
+      principal registrado (visitas antiguas: el captador); el acompañante
+      tampoco puede ser él.
 
     Lanza VisitAgentsError con el mensaje para el usuario.
     """
@@ -139,7 +143,7 @@ def resolve_visit_agents(
         companion_agent_id = _to_int(form.get("companion_agent_id"))
         if companion_agent_id is None:
             raise VisitAgentsError("Selecciona el agente acompañante")
-        if companion_agent_id == agent_id:
+        if companion_agent_id in (agent_id, signing_agent_id):
             raise VisitAgentsError("El agente acompañante debe ser distinto del que realizó la visita")
         companion = lookup_any_agent(companion_agent_id)
         if companion is None:
@@ -202,6 +206,9 @@ def parse_visit_agents(form, request, db, property_item, visit=None, locked=Fals
         principal_locked=admin_edits_companion,
         require_companion_signature=admin_edits_companion,
         current_companion_agent_id=visit.companion_agent_id if visit is not None else None,
+        signing_agent_id=(
+            visit.signing_agent.id if visit is not None and visit.signing_agent is not None else None
+        ),
     )
 
 

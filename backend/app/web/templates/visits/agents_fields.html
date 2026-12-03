@@ -110,7 +110,7 @@
         {{ companion_fields(
             companion_agents,
             selected_companion_agent_id,
-            exclude_id=visit.agent_id,
+            exclude_id=(visit.signing_agent.id if visit.signing_agent else None),
             help_text='El acompañante debe tener firma registrada. Al guardar se actualizará la ficha PDF.'
         ) }}
     </div>
