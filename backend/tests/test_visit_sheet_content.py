@@ -85,6 +85,61 @@ def test_pdf_en_hora_de_espana_cambia_el_dia(tmp_path):
     assert "FECHA: 01/02/2026" in text and "00:30" in text
 
 
+def _metadata_text(monkeypatch, tmp_path, visit):
+    """Genera la ficha de verdad y devuelve el párrafo de metadatos del pie (sin pypdf)."""
+    from reportlab.platypus import Paragraph
+    from app.services import visit_sheet_generator as generator
+
+    captured = {}
+    original_build = generator.SimpleDocTemplate.build
+
+    def build(self, elements, *args, **kwargs):
+        captured["elements"] = list(elements)
+        return original_build(self, elements, *args, **kwargs)
+
+    monkeypatch.setattr(generator.SimpleDocTemplate, "build", build)
+    generator.generate_visit_sheet(
+        property_item=SimpleNamespace(id=3, address="Calle 1", title="Piso", price=100000, company=None),
+        visit=visit,
+        agent=SimpleNamespace(name="Ana Agente", signature_filepath=None, signature_uploaded_at=None),
+        output_path=str(tmp_path / "ficha.pdf"),
+    )
+    return next(e.text for e in captured["elements"] if isinstance(e, Paragraph) and "METADATOS" in e.text)
+
+
+def _companion_log(action, timestamp, event_type="companion_changed_by_admin"):
+    return SimpleNamespace(event_type=event_type, event_data={"action": action}, timestamp=timestamp)
+
+
+def test_pdf_acompanante_cambiado_por_el_admin(monkeypatch, tmp_path):
+    """PLAN_VISITAS_EDITAR_ACOMPANANTE_ADMIN.md §3.3: el pie cita el último
+    cambio del acompañante hecho por el admin, en hora de España."""
+    visit = _visit(audit_logs=[
+        _companion_log("added", datetime(2026, 11, 30, 9, 0)),
+        _companion_log("changed", datetime(2026, 12, 1, 10, 0), event_type="agents_updated"),
+    ])
+    # 09:00 UTC en invierno son las 10:00 en España
+    assert "Acompañante añadido por el administrador el 30/11/2026 10:00" in _metadata_text(
+        monkeypatch, tmp_path, visit)
+
+
+@pytest.mark.parametrize("action,verb", [("changed", "modificado"), ("removed", "retirado")])
+def test_pdf_ultimo_cambio_del_acompanante(monkeypatch, tmp_path, action, verb):
+    visit = _visit(audit_logs=[
+        _companion_log(action, datetime(2026, 12, 2, 9, 0)),
+        _companion_log("added", datetime(2026, 11, 30, 9, 0)),
+    ])
+    text = _metadata_text(monkeypatch, tmp_path, visit)
+    assert f"Acompañante {verb} por el administrador el 02/12/2026 10:00" in text
+    assert "Acompañante añadido" not in text
+
+
+@pytest.mark.parametrize("overrides", [{}, {"audit_logs": []}])
+def test_pdf_sin_cambio_del_admin(monkeypatch, tmp_path, overrides):
+    """Sin evento (o sin la relación, objetos de prueba) no hay línea."""
+    assert "por el administrador" not in _metadata_text(monkeypatch, tmp_path, _visit(**overrides))
+
+
 def test_fmt_madrid():
     from app.core.business_calendar import fmt_madrid
     assert fmt_madrid(None) == ""

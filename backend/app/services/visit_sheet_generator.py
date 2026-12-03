@@ -25,6 +25,10 @@ from app.core.constants import BusinessType
 from app.core.numbers import format_es_decimal
 from app.core.phone import phone_display
 from app.services.company_service import branding_for
+from app.services.visit_agents import COMPANION_ADDED
+from app.services.visit_agents import COMPANION_CHANGED
+from app.services.visit_agents import COMPANION_CHANGED_BY_ADMIN_EVENT
+from app.services.visit_agents import COMPANION_REMOVED
 
 
 logger = logging.getLogger(__name__)
@@ -140,6 +144,33 @@ def _joint_signature_table(visit, agent, agent_name, companion_agent, body_style
     signature_table.setStyle(TableStyle(commands))
 
     return signature_table
+
+
+COMPANION_CHANGE_VERBS = {
+    COMPANION_ADDED: "añadido",
+    COMPANION_CHANGED: "modificado",
+    COMPANION_REMOVED: "retirado",
+}
+
+
+def companion_change_by_admin_text(visit):
+    """Línea del pie si el admin cambió al acompañante tras la firma, o None.
+
+    Sale del último evento `companion_changed_by_admin` de la auditoría de la
+    visita (PLAN_VISITAS_EDITAR_ACOMPANANTE_ADMIN.md §3.3). Los objetos de
+    prueba sin la relación `audit_logs` no llevan línea.
+    """
+    events = [
+        log for log in (getattr(visit, "audit_logs", None) or [])
+        if log.event_type == COMPANION_CHANGED_BY_ADMIN_EVENT
+    ]
+    if not events:
+        return None
+    last = max(events, key=lambda log: log.timestamp)
+    verb = COMPANION_CHANGE_VERBS.get((last.event_data or {}).get("action"))
+    if verb is None:
+        return None
+    return f"Acompañante {verb} por el administrador el {fmt_madrid(last.timestamp)}"
 
 
 def visit_brand_company(visit, property_item=None):
@@ -764,6 +795,10 @@ def generate_visit_sheet(
     if agent_signatures_confirmed_at:
         confirmed_date = fmt_madrid(agent_signatures_confirmed_at)
         validation_metadata += f"Firmas de agentes confirmadas el {confirmed_date}<br/>"
+
+    companion_change = companion_change_by_admin_text(visit)
+    if companion_change:
+        validation_metadata += f"{companion_change}<br/>"
 
     if visit.data_consent_ip:
         # Ofuscar IP por privacidad (mostrar solo primeros 2 octetos)
