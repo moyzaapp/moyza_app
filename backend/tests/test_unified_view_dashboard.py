@@ -93,6 +93,17 @@ def _prop(ctx, company, agent, entry, business_type="Venta", title="PYTEST-UNIF 
     return prop
 
 
+def _captacion(ctx, company, agent, entry, business_type="Venta", title="PYTEST-UNIF PROP"):
+    """Propiedad y su captación registrada a mano (PLAN_CAPTACIONES_BAJADAS_MANUALES.md):
+    la métrica y la actividad cuentan el registro, no la fecha de entrada."""
+    from app.models.closing import Closing
+    prop = _prop(ctx, company, agent, entry, business_type=business_type, title=title)
+    ctx.db.add(Closing(company_id=company.id, agent_id=agent.id, kind="captacion", business_type=business_type,
+                       closed_on=entry.date(), property_id=prop.id))
+    ctx.db.flush()
+    return prop
+
+
 def _target(ctx, company, period, **values):
     from app.models.agent_performance_target import AgentPerformanceTarget
     ctx.db.add(AgentPerformanceTarget(agent_id=ctx.laura.id, company_id=company.id, period_type=period.period_type,
@@ -154,9 +165,9 @@ def test_kpis_y_objetivos_sumados_entre_empresas(ctx):
     week, month = svc.current_periods()
     entry = max(week.start, month.start) + timedelta(minutes=5)
     # Captaciones: 2 en MOYZA y 1 en MOES esta semana
-    _prop(ctx, ctx.moyza, ctx.laura, entry)
-    _prop(ctx, ctx.moyza, ctx.laura, entry, business_type="Alquiler")
-    _prop(ctx, ctx.moes, ctx.laura, entry)
+    _captacion(ctx, ctx.moyza, ctx.laura, entry)
+    _captacion(ctx, ctx.moyza, ctx.laura, entry, business_type="Alquiler")
+    _captacion(ctx, ctx.moes, ctx.laura, entry)
     # Contactos: uno en cada empresa
     _alert(ctx, ctx.moyza, "PYTEST-UNIF C1", entry)
     _alert(ctx, ctx.moes, "PYTEST-UNIF C2", entry)
@@ -273,7 +284,7 @@ def test_agente_de_una_empresa_y_vista_por_empresa_sin_cambios(ctx):
 
 
 def test_admin_sin_cambios(ctx):
-    _prop(ctx, ctx.moes, ctx.laura, datetime.utcnow() - timedelta(minutes=5), title="PYTEST-UNIF CAPTACION MOES")
+    _captacion(ctx, ctx.moes, ctx.laura, datetime.utcnow() - timedelta(minutes=5), title="PYTEST-UNIF CAPTACION MOES")
     response, html = _dashboard(ctx, ctx.admin, cookie_company="MOYZA")
     assert response.status_code == 200 and response.context["view"] == "admin"
     assert "PYTEST-UNIF CAPTACION MOES" not in html

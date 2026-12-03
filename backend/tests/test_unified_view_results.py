@@ -78,10 +78,16 @@ def ctx(db):
 
 
 def _prop(ctx, company, entry, title, business_type="Venta"):
+    """Propiedad y su captación registrada a mano (PLAN_CAPTACIONES_BAJADAS_MANUALES.md):
+    la métrica cuenta el registro, no la fecha de entrada al mercado."""
+    from app.models.closing import Closing
     from app.models.property import Property
     prop = Property(title=title, company_id=company.id, agent_id=ctx.rita.id, business_type=business_type,
                     market_entry_date=entry, status="Activa")
     ctx.db.add(prop)
+    ctx.db.flush()
+    ctx.db.add(Closing(company_id=company.id, agent_id=ctx.rita.id, kind="captacion", business_type=business_type,
+                       closed_on=entry.date(), property_id=prop.id))
     ctx.db.flush()
     return prop
 

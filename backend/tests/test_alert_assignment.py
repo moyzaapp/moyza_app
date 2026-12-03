@@ -86,7 +86,8 @@ class TestValidateReassignment:
         for status in (AlertStatus.COMPLETED, AlertStatus.CANCELLED):
             with pytest.raises(AlertAssignmentError, match="abiertas"):
                 svc.validate_reassignment(self._alert(status), AGENTS[2], is_admin_user=True)
-        for status in (AlertStatus.PENDING, AlertStatus.IN_PROGRESS):
+        # También en reserva (PLAN_RESERVA_COMPRADORES.md D7)
+        for status in (AlertStatus.PENDING, AlertStatus.IN_PROGRESS, AlertStatus.RESERVED):
             svc.validate_reassignment(self._alert(status), AGENTS[2], is_admin_user=True)
 
     def test_mismo_agente_o_inexistente(self):

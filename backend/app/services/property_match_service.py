@@ -52,9 +52,9 @@ from app.services.property_review_service import property_summary
 logger = logging.getLogger(__name__)
 
 ENTITY = "property"
-# Estados de alerta que entran al cruce (P2). «Reserva de compradores» (§6):
-# añadir aquí su estado cuando exista.
-CANDIDATE_STATUSES = (AlertStatus.PENDING, AlertStatus.IN_PROGRESS)
+# Estados de alerta que entran al cruce (P2): abiertas y en reserva
+# (PLAN_RESERVA_COMPRADORES.md D2; la reservada despierta al cruzar, D3)
+CANDIDATE_STATUSES = (AlertStatus.PENDING, AlertStatus.IN_PROGRESS, AlertStatus.RESERVED)
 # Nombres de comprador que se citan en el cuerpo del aviso
 NOTIFY_MAX_NAMES = 3
 
@@ -134,11 +134,23 @@ def candidate_alerts(db: Session, prop) -> list:
     return result
 
 
-def _notification_text(prop, alerts: list) -> tuple:
-    """(título, cuerpo) del aviso `property_match` de un agente (§4.4)."""
+def _notification_text(prop, alerts: list, reserved: int = 0) -> tuple:
+    """(título, cuerpo) del aviso `property_match` de un agente (§4.4).
+
+    `reserved`: cuántas de esas alertas estaban en reserva y acaban de
+    despertar (PLAN_RESERVA_COMPRADORES.md D3): el título lo dice.
+    """
     count = len(alerts)
-    verb = "comprador encaja" if count == 1 else "compradores encajan"
-    title = f"{count} {verb} con una propiedad nueva · {(prop.title or 'Propiedad').strip()}"
+    what = (prop.title or 'Propiedad').strip()
+    if reserved and reserved == count:
+        who = "Comprador en reserva" if count == 1 else f"{count} compradores en reserva"
+        verb = "encaja" if count == 1 else "encajan"
+        title = f"{who}: {verb} con una propiedad nueva · {what}"
+    else:
+        verb = "comprador encaja" if count == 1 else "compradores encajan"
+        title = f"{count} {verb} con una propiedad nueva · {what}"
+        if reserved:
+            title += f" ({reserved} en reserva)"
     names = [buyer_name(a) for a in alerts]
     shown = ", ".join(names[:NOTIFY_MAX_NAMES])
     extra = count - NOTIFY_MAX_NAMES
@@ -185,6 +197,17 @@ def match_property(db: Session, prop, now: Optional[datetime] = None, actor=None
             groups.setdefault((alert.agent_id, alert.company_id), []).append((alert, match))
         db.flush()
 
+        # Las alertas en reserva despiertan (PLAN_RESERVA_COMPRADORES.md D3):
+        # alerta nueva del mismo agente, sin leer y fuera de la cola. Antes del
+        # aviso, para que el título lo diga; sin confirmar (va en el mismo commit)
+        from app.services import alert_reserve_service
+        woken_ids = set()
+        for alert in new_alerts:
+            if alert_reserve_service.is_reserved(alert):
+                alert_reserve_service.wake(db, alert, by_user=actor, now=now, prop=prop,
+                                           status=AlertStatus.PENDING, commit=False)
+                woken_ids.add(alert.id)
+
         notified = 0
         for (agent_id, company_id), rows in groups.items():
             group_alerts = [alert for alert, _ in rows]
@@ -194,7 +217,8 @@ def match_property(db: Session, prop, now: Optional[datetime] = None, actor=None
                 logger.info("Compradores compatibles con la propiedad %s: el agente %s no tiene usuario activo",
                             prop.id, getattr(agent, "name", agent_id))
                 continue
-            title, body = _notification_text(prop, group_alerts)
+            title, body = _notification_text(prop, group_alerts,
+                                             reserved=sum(1 for a in group_alerts if a.id in woken_ids))
             notified += len(notify(
                 db,
                 users=users,
@@ -210,8 +234,8 @@ def match_property(db: Session, prop, now: Optional[datetime] = None, actor=None
             for _, match in rows:
                 match.notified_at = now
         db.commit()
-        logger.info("Propiedad %s: %s compradores compatibles nuevos, %s agentes, %s avisos",
-                    prop.id, len(created), len(groups), notified)
+        logger.info("Propiedad %s: %s compradores compatibles nuevos, %s agentes, %s avisos, %s vuelven de reserva",
+                    prop.id, len(created), len(groups), notified, len(woken_ids))
         return created
     except IntegrityError:
         db.rollback()

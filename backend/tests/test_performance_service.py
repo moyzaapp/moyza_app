@@ -262,20 +262,42 @@ def _alert(ctx, prop, business_type, created_at, closed_at=None):
     return alert
 
 
-def _closing(ctx, company, business_type, closed_at):
+def _closing(ctx, company, business_type, closed_at, kind="cierre"):
     ctx.db.add(Closing(company_id=company.id, agent_id=ctx.agent.id, business_type=business_type,
-                       closed_on=closed_at.date(), created_by=ctx.user.id))
+                       closed_on=closed_at.date(), created_by=ctx.user.id, kind=kind))
     ctx.db.flush()
+
+
+def _captacion(ctx, company, business_type, day):
+    """Captación registrada a mano (PLAN_CAPTACIONES_BAJADAS_MANUALES.md, D1)."""
+    _closing(ctx, company, business_type, day, kind="captacion")
+
+
+def _bajada(ctx, company, business_type, day):
+    """Bajada de precio registrada a mano (PLAN_CAPTACIONES_BAJADAS_MANUALES.md, D1)."""
+    _closing(ctx, company, business_type, day, kind="bajada")
+
+
+@pytest.fixture
+def automatic(monkeypatch):
+    """Captaciones y bajadas con su cálculo automático (interruptor sin sus claves, D2)."""
+    from app.services import performance_report_service
+    monkeypatch.setattr(performance_report_service, "MANUAL_INDICATORS", {"cierres": "cierre"})
 
 
 MARCH = (datetime(2025, 3, 1), datetime(2025, 3, 31, 23, 59, 59))
 
 
 def test_metricas_aisladas_por_empresa(ctx):
+    # Las propiedades y su bajada del CRM no cuentan: captaciones y bajadas son
+    # registros manuales (PLAN_CAPTACIONES_BAJADAS_MANUALES.md, D2)
     pm = _prop(ctx, ctx.moyza, "Venta", datetime(2025, 3, 10))
     pe = _prop(ctx, ctx.moes, "Alquiler", datetime(2025, 3, 11))
     ctx.db.add(PropertyPriceHistory(property_id=pm.id, old_price=100, new_price=90,
                                     created_at=datetime(2025, 3, 12)))
+    _captacion(ctx, ctx.moyza, "Venta", datetime(2025, 3, 10))
+    _captacion(ctx, ctx.moes, "Alquiler", datetime(2025, 3, 11))
+    _bajada(ctx, ctx.moyza, "Venta", datetime(2025, 3, 12))
     _alert(ctx, pm, "Venta", datetime(2025, 3, 12), closed_at=datetime(2025, 3, 13))
     _closing(ctx, ctx.moyza, "Venta", datetime(2025, 3, 13))
     ctx.db.add(PropertyVisit(property_id=pe.id, visitor_name="PYTEST", agent_id=ctx.agent.id,
@@ -300,7 +322,9 @@ def test_metricas_aisladas_por_empresa(ctx):
     assert m_moes["contactos_venta"] == 1
 
 
-def test_desglose_venta_alquiler_mayusculas_y_null(ctx):
+def test_desglose_venta_alquiler_mayusculas_y_null(ctx, automatic):
+    # Cálculo automático (interruptor sin captaciones ni bajadas): la
+    # normalización del tipo de la propiedad sigue cubierta
     venta = _prop(ctx, ctx.moyza, "VENTA", datetime(2025, 3, 2))
     alquiler = _prop(ctx, ctx.moyza, "alquiler", datetime(2025, 3, 3))
     sin_tipo = _prop(ctx, ctx.moyza, None, datetime(2025, 3, 4))
@@ -333,7 +357,7 @@ def test_desglose_venta_alquiler_mayusculas_y_null(ctx):
     assert (m["contactos_venta"], m["contactos_alquiler"]) == (2, 0)
 
 
-def test_limites_del_anio(ctx):
+def test_limites_del_anio(ctx, automatic):
     _prop(ctx, ctx.moyza, "Venta", datetime(2025, 12, 31, 23, 59, 59))
     _prop(ctx, ctx.moyza, "Venta", datetime(2026, 1, 1, 0, 0, 0))
     svc = PerformanceReportService(ctx.db, ctx.moyza.id)
@@ -345,9 +369,9 @@ def test_limites_del_anio(ctx):
 
 
 def test_snapshots_y_objetivos_por_empresa(ctx):
-    _prop(ctx, ctx.moyza, "Venta", datetime(2025, 3, 10))
-    _prop(ctx, ctx.moes, "Alquiler", datetime(2025, 3, 10))
-    _prop(ctx, ctx.moes, "Alquiler", datetime(2025, 3, 11))
+    _captacion(ctx, ctx.moyza, "Venta", datetime(2025, 3, 10))
+    _captacion(ctx, ctx.moes, "Alquiler", datetime(2025, 3, 10))
+    _captacion(ctx, ctx.moes, "Alquiler", datetime(2025, 3, 11))
 
     # Sin empresa recorre todas las empresas y sus agentes
     PerformanceReportService(ctx.db).freeze_all_for_period("MONTHLY", *MARCH)
@@ -396,10 +420,10 @@ def test_evolucion_anual_snapshot_y_vivo(ctx):
         captaciones_crm=4, bajadas=0, cierres=0, is_locked=True,
     ))
     # Marzo en vivo tendría 1: manda el snapshot
-    _prop(ctx, ctx.moyza, "Venta", datetime(year, 3, 10))
+    _captacion(ctx, ctx.moyza, "Venta", datetime(year, 3, 10))
     # Mayo sin congelar: en vivo
-    _prop(ctx, ctx.moyza, "Alquiler", datetime(year, 5, 2))
-    _prop(ctx, ctx.moyza, "Venta", datetime(year, 5, 3))
+    _captacion(ctx, ctx.moyza, "Alquiler", datetime(year, 5, 2))
+    _captacion(ctx, ctx.moyza, "Venta", datetime(year, 5, 3))
     ctx.db.add(AgentPerformanceTarget(agent_id=ctx.agent.id, company_id=ctx.moyza.id,
                                       period_type="YEARLY", period_start=datetime(year, 1, 1),
                                       target_captaciones_crm=12, created_by=ctx.user.id))
@@ -429,6 +453,7 @@ def test_congelar_hojas_de_visita_por_agente_y_suma_una_vez(ctx):
     from app.services.performance_report_service import sum_company_metrics
 
     pe = _prop(ctx, ctx.moes, "Venta", datetime(2025, 3, 10))
+    _captacion(ctx, ctx.moes, "Venta", datetime(2025, 3, 10))
     ctx.db.add(PropertyVisit(property_id=pe.id, company_id=ctx.moes.id, visitor_name="PYTEST",
                              agent_id=ctx.agent.id, created_at=datetime(2025, 3, 14)))
     ctx.db.flush()

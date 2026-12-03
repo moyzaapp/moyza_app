@@ -5,13 +5,18 @@ PLAN_CIERRES_DOS_AGENTES.md. Un cierre compartido son dos registros de
 cruzado: la métrica sigue contando registros por agente (cada uno suma 1 y el
 equipo, la suma), y la pantalla los trata como una sola operación. Se crean y
 se borran siempre juntos, y cada cambio refresca los snapshots congelados de
-los agentes afectados (`PerformanceReportService.refresh_closings_snapshot`).
+los agentes afectados (`PerformanceReportService.refresh_manual_snapshot`).
 
 Agentes de cualquier empresa (PLAN_CIERRES_ENTRE_EMPRESAS.md): cada registro
 se guarda con la empresa de su agente (`company_for`), así que un cierre
 entre un agente de MOYZA y uno de MOES PREMIUM son dos registros de empresas
 distintas; cada agente suma 1 en la suya y el cierre sale en la pestaña
 Cierres de las dos.
+
+Captaciones y bajadas a mano (PLAN_CAPTACIONES_BAJADAS_MANUALES.md): el
+mismo alta y borrado sirve para los tres tipos (`ManualResultKind`); el tipo
+se guarda en `Closing.kind` y decide qué indicador se refresca en los
+snapshots (`PerformanceReportService.refresh_manual_snapshot`).
 """
 import uuid
 from dataclasses import dataclass
@@ -21,6 +26,7 @@ from typing import Optional
 from sqlalchemy.orm import Session
 
 from app.core.constants import BusinessType
+from app.core.constants import ManualResultKind
 from app.models.agent import Agent
 from app.models.closing import Closing
 from app.models.property import Property
@@ -41,6 +47,8 @@ class DeletedClosing:
 
     closed_on: date
     agent_ids: list
+    # Tipo del registro borrado (`ManualResultKind`)
+    kind: str = ManualResultKind.CIERRE
 
     @property
     def shared(self) -> bool:
@@ -48,16 +56,16 @@ class DeletedClosing:
 
 
 def _refresh_snapshots(db: Session, affected) -> None:
-    """Refresca los snapshots de cada `(company_id, agent_id, closed_on)` con la empresa del registro.
+    """Refresca los snapshots de cada `(kind, company_id, agent_id, closed_on)` con la empresa del registro.
 
-    Un cierre entre empresas (PLAN_CIERRES_ENTRE_EMPRESAS.md) toca el snapshot
-    de cada agente en su empresa.
+    Un registro entre empresas (PLAN_CIERRES_ENTRE_EMPRESAS.md) toca el
+    snapshot de cada agente en su empresa; el tipo decide el indicador.
     """
     services = {}
-    for company_id, agent_id, closed_on in affected:
+    for kind, company_id, agent_id, closed_on in affected:
         if company_id not in services:
             services[company_id] = PerformanceReportService(db, company_id)
-        services[company_id].refresh_closings_snapshot(agent_id, closed_on)
+        services[company_id].refresh_manual_snapshot(ManualResultKind.indicator(kind), agent_id, closed_on)
 
 
 def company_for(agent: Agent, company_id: int) -> int:
@@ -82,8 +90,9 @@ def create_closing(
     property_id: Optional[int] = None,
     notes: Optional[str] = None,
     created_by: Optional[int] = None,
+    kind: str = ManualResultKind.CIERRE,
 ) -> list:
-    """Registra un cierre de uno o dos agentes y devuelve sus registros (Agente 1 primero).
+    """Registra un cierre, captación o bajada (`kind`) de uno o dos agentes y devuelve sus registros (Agente 1 primero).
 
     Los agentes deben ser distintos y activos, de cualquier empresa activa
     (PLAN_CIERRES_ENTRE_EMPRESAS.md); cada registro lleva la empresa de su
@@ -93,20 +102,23 @@ def create_closing(
     `pair_key` y cada uno apuntando al otro. La fecha llega ya validada (no
     futura) por quien llama. Lanza `ClosingError` si algo no cuadra.
     """
+    if not ManualResultKind.is_valid(kind):
+        raise ClosingError("Indica el tipo de registro")
+
     ids = [agent_id for agent_id in agent_ids if agent_id]
     if not ids:
         raise ClosingError("Elige un agente activo")
     if len(ids) > MAX_AGENTS:
-        raise ClosingError("Un cierre puede ser de dos agentes como máximo")
+        raise ClosingError("Un registro puede ser de dos agentes como máximo")
     if len(set(ids)) != len(ids):
-        raise ClosingError("Los dos agentes del cierre deben ser distintos")
+        raise ClosingError("Los dos agentes deben ser distintos")
 
     agents = [get_agent_in_any_company(db, agent_id) for agent_id in ids]
     if any(agent is None for agent in agents):
         raise ClosingError("Elige un agente activo")
 
     if not BusinessType.is_valid(business_type):
-        raise ClosingError("Indica si el cierre es de Venta o de Alquiler")
+        raise ClosingError("Indica si es de Venta o de Alquiler")
 
     if property_id is not None:
         prop = scope_properties(db.query(Property), company_id).filter(Property.id == property_id).first()
@@ -122,6 +134,7 @@ def create_closing(
         closings.append(Closing(
             company_id=company_for(agent, company_id),
             agent_id=agent.id,
+            kind=kind,
             shared_with_agent_id=partner.id if partner else None,
             pair_key=pair_key,
             business_type=business_type,
@@ -133,7 +146,7 @@ def create_closing(
         ))
     db.add_all(closings)
     db.commit()
-    _refresh_snapshots(db, [(c.company_id, c.agent_id, c.closed_on) for c in closings])
+    _refresh_snapshots(db, [(c.kind, c.company_id, c.agent_id, c.closed_on) for c in closings])
     return closings
 
 
@@ -152,7 +165,7 @@ def delete_closing(db: Session, company_id: int, closing_id: int) -> DeletedClos
         .first()
     )
     if closing is None:
-        raise ClosingError("Cierre no encontrado en la empresa activa")
+        raise ClosingError("Registro no encontrado en la empresa activa")
 
     records = [closing]
     if closing.pair_key:
@@ -163,10 +176,14 @@ def delete_closing(db: Session, company_id: int, closing_id: int) -> DeletedClos
             .all()
         )
     # Fecha por registro: la de la pareja es la misma, pero no se da por hecho
-    affected = [(record.company_id, record.agent_id, record.closed_on) for record in records]
+    affected = [(record.kind, record.company_id, record.agent_id, record.closed_on) for record in records]
     for record in records:
         db.delete(record)
     db.commit()
 
     _refresh_snapshots(db, affected)
-    return DeletedClosing(closed_on=affected[0][2], agent_ids=[agent_id for _, agent_id, _ in affected])
+    return DeletedClosing(
+        closed_on=affected[0][3],
+        agent_ids=[agent_id for _, _, agent_id, _ in affected],
+        kind=affected[0][0],
+    )

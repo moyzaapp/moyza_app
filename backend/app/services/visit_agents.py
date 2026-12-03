@@ -12,6 +12,9 @@ Reglas (PLAN_VISITAS_AGENTES.md §2.3 y decisiones §4):
   CUALQUIER empresa activa (un agente de MOES puede acompañar en una visita
   de MOYZA y al revés). Solo se lee si `visit_mode` es "acompanado".
 - Una visita firmada o completada tiene los agentes fijados: no se lee el form.
+  Excepción: el admin puede añadir, cambiar o quitar al acompañante (el
+  principal sigue fijo) si el nuevo tiene firma registrada
+  (PLAN_VISITAS_EDITAR_ACOMPANANTE_ADMIN.md §2, decisiones 1-3).
 """
 from sqlalchemy.orm import Session
 from sqlalchemy.orm import selectinload
@@ -31,6 +34,14 @@ VISIT_MODE_ACCOMPANIED = "acompanado"
 # Estados en los que los agentes ya no se pueden cambiar (decisión 9)
 LOCKED_VISIT_STATUSES = ("signed", "completed")
 
+# Auditoría: el admin cambió al acompañante de una visita ya firmada
+# (PLAN_VISITAS_EDITAR_ACOMPANANTE_ADMIN.md §3.1), con `event_data["action"]`
+# 'added', 'changed' o 'removed' (`companion_change_action`).
+COMPANION_CHANGED_BY_ADMIN_EVENT = "companion_changed_by_admin"
+COMPANION_ADDED = "added"
+COMPANION_CHANGED = "changed"
+COMPANION_REMOVED = "removed"
+
 
 class VisitAgentsError(ValueError):
     """Error de validación con mensaje listo para el flash."""
@@ -38,6 +49,25 @@ class VisitAgentsError(ValueError):
 
 def visit_agents_locked(visit) -> bool:
     return visit is not None and visit.visit_status in LOCKED_VISIT_STATUSES
+
+
+def companion_editable_by_admin(visit, user) -> bool:
+    """Visita firmada o completada y usuario admin: puede cambiar al acompañante.
+
+    PLAN_VISITAS_EDITAR_ACOMPANANTE_ADMIN.md, decisiones 1 y 2.
+    """
+    return visit_agents_locked(visit) and bool(is_admin(user))
+
+
+def companion_change_action(previous_companion_agent_id, companion_agent_id):
+    """'added', 'changed' o 'removed' según cambie el acompañante; None si no cambia."""
+    if previous_companion_agent_id == companion_agent_id:
+        return None
+    if previous_companion_agent_id is None:
+        return COMPANION_ADDED
+    if companion_agent_id is None:
+        return COMPANION_REMOVED
+    return COMPANION_CHANGED
 
 
 def _to_int(value):
@@ -58,6 +88,10 @@ def resolve_visit_agents(
     lookup_any_agent,
     fixed_agent_id=None,
     company_name=None,
+    principal_locked=False,
+    require_companion_signature=False,
+    current_companion_agent_id=None,
+    signing_agent_id=None,
 ):
     """Valida los agentes enviados en el form y devuelve (agent_id, companion_agent_id).
 
@@ -70,10 +104,21 @@ def resolve_visit_agents(
       (el de la visita en edición). Si es None, el principal es su agente.
     - `company_name`: nombre de la empresa de la visita para el mensaje de
       error del principal (sin él, "la empresa activa").
+    - `principal_locked`: visita firmada editada por el admin; el principal
+      es `fixed_agent_id` también para él y no se vuelve a validar (es el
+      nombre que firmó el cliente, PLAN_VISITAS_EDITAR_ACOMPANANTE_ADMIN.md §3.1).
+    - `require_companion_signature`: un acompañante distinto de
+      `current_companion_agent_id` debe tener firma registrada en disco
+      (decisión 3); el actual se conserva aunque no la tenga.
+    - `signing_agent_id`: quien firma la ficha cuando la visita no tiene
+      principal registrado (visitas antiguas: el captador); el acompañante
+      tampoco puede ser él.
 
     Lanza VisitAgentsError con el mensaje para el usuario.
     """
-    if is_admin_user:
+    if principal_locked:
+        agent_id = fixed_agent_id
+    elif is_admin_user:
         agent_id = _to_int(form.get("agent_id"))
         if agent_id is None:
             raise VisitAgentsError("Selecciona el agente que realizó la visita")
@@ -88,7 +133,7 @@ def resolve_visit_agents(
         # Se ignora cualquier agent_id del form: nadie registra a nombre de otro
         agent_id = current_agent.id
 
-    if lookup_agent(agent_id) is None:
+    if not principal_locked and lookup_agent(agent_id) is None:
         raise VisitAgentsError(
             f"El agente de la visita no pertenece a {company_name or 'la empresa activa'}"
         )
@@ -98,10 +143,19 @@ def resolve_visit_agents(
         companion_agent_id = _to_int(form.get("companion_agent_id"))
         if companion_agent_id is None:
             raise VisitAgentsError("Selecciona el agente acompañante")
-        if companion_agent_id == agent_id:
+        if companion_agent_id in (agent_id, signing_agent_id):
             raise VisitAgentsError("El agente acompañante debe ser distinto del que realizó la visita")
-        if lookup_any_agent(companion_agent_id) is None:
+        companion = lookup_any_agent(companion_agent_id)
+        if companion is None:
             raise VisitAgentsError("El agente acompañante no existe, está dado de baja o ya no pertenece a ninguna empresa")
+        if (
+            require_companion_signature
+            and companion_agent_id != current_companion_agent_id
+            and not companion.has_signature_file
+        ):
+            raise VisitAgentsError(
+                f"{companion.name} no tiene firma registrada. Regístrala desde Agentes o elige otro acompañante"
+            )
 
     return agent_id, companion_agent_id
 
@@ -112,12 +166,20 @@ def parse_visit_agents(form, request, db, property_item, visit=None, locked=Fals
     `property_item` se recibe para mantener la firma del plan; el principal
     se valida contra la empresa de la visita (`company`; por defecto la de
     `visit` o, en el alta, la activa), que puede no ser la de la propiedad.
-    Si `locked`, devuelve los agentes actuales de la visita sin leer el form.
+    Si `locked` (firmada o completada): un usuario no admin recibe los
+    agentes actuales sin leer el form; el admin conserva el principal y puede
+    cambiar al acompañante, que si es nuevo debe tener firma registrada
+    (PLAN_VISITAS_EDITAR_ACOMPANANTE_ADMIN.md §3.1). Un form del admin sin
+    `visit_mode` (bloque de solo lectura) también conserva los actuales: que
+    falte el campo no quita al acompañante.
     """
-    if locked and visit is not None:
+    user = request.state.user
+    admin_edits_companion = (
+        locked and companion_editable_by_admin(visit, user) and "visit_mode" in form
+    )
+    if locked and visit is not None and not admin_edits_companion:
         return visit.agent_id, visit.companion_agent_id
 
-    user = request.state.user
     if company is None:
         company = visit.company if visit is not None and visit.company is not None else get_active_company(request)
     company_id = company.id
@@ -141,6 +203,12 @@ def parse_visit_agents(form, request, db, property_item, visit=None, locked=Fals
         lookup_any_agent=lookup_any_agent,
         fixed_agent_id=visit.agent_id if visit is not None else None,
         company_name=company.name,
+        principal_locked=admin_edits_companion,
+        require_companion_signature=admin_edits_companion,
+        current_companion_agent_id=visit.companion_agent_id if visit is not None else None,
+        signing_agent_id=(
+            visit.signing_agent.id if visit is not None and visit.signing_agent is not None else None
+        ),
     )
 
 

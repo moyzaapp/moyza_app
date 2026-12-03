@@ -141,7 +141,8 @@ def test_texto_de_lo_que_falta():
 
 def test_etapas_que_exigen_perfil():
     required = FollowUpActionType.PROFILE_REQUIRED_STAGES
-    assert required == {"VISITA_PROGRAMADA", "OFERTA", "CERRADO"}
+    # «En reserva» también lo exige (PLAN_RESERVA_COMPRADORES.md D1)
+    assert required == {"VISITA_PROGRAMADA", "OFERTA", "CERRADO", "EN_RESERVA"}
     # Se registran sin perfil: Sin respuesta y los cierres negativos; Contactado lo lleva dentro
     for free in ("SIN_RESPUESTA", "SIN_INTERES", "SIN_SOLVENCIA_ECONOMICA", "NO_APTO_PROPIETARIO", "CONTACTADO"):
         assert free not in required
@@ -431,7 +432,7 @@ def test_detalle_con_referencia_sin_perfil(env):
     for text in ('id="followUpProfile"', "Perfil del comprador", 'name="profile_notes"',
                  'id="fuPropertyType" data-profile-types data-types-min data-types-error="fuTypesError" data-types-required', "data-places-required",
                  'id="followUpProfileBlocked"', "Primero registra el perfil con Contactado",
-                 '"CERRADO", "OFERTA", "VISITA_PROGRAMADA"', "const PROFILE_BLOCKS_STAGES = true",
+                 '"CERRADO", "EN_RESERVA", "OFERTA", "VISITA_PROGRAMADA"', "const PROFILE_BLOCKS_STAGES = true",
                  'id="followUpSubmit"', "/static/js/search-profile.js"):
         assert text in html, text
     # Las etapas bloqueadas siguen en el select (no se deshabilitan)

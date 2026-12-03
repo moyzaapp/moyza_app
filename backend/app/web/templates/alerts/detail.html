@@ -356,6 +356,14 @@
                             <p class="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-green-100 text-green-800 mt-1">
                                 Completada
                             </p>
+                            {% elif alert.status == AlertStatus.RESERVED %}
+                            <p class="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-purple-100 text-purple-800 mt-1">
+                                En reserva
+                            </p>
+                            {% else %}
+                            <p class="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-gray-100 text-gray-800 mt-1">
+                                {{ alert.status }}
+                            </p>
                             {% endif %}
                             {# Recibida por cesión de otro agente (PLAN_CEDER_COMPRADORES.md §7-4): quién y
                                cuándo, sin el motivo (el admin lo ve en el historial de asignaciones) #}
@@ -366,6 +374,21 @@
                             </p>
                             {% endif %}
                         </div>
+
+                        {# En reserva (PLAN_RESERVA_COMPRADORES.md D8): desde cuándo, motivo, cruces y qué hacer #}
+                        {% if is_reserved %}
+                        <div class="rounded-xl border border-purple-200 bg-purple-50 p-4 text-sm text-purple-900" role="status" id="reserveBanner">
+                            <p class="font-semibold">En reserva{% if reserve_since %} desde el {{ reserve_since | madrid_dt('%d/%m/%Y') }}{% if reserve_days is not none %} · {{ reserve_days }} {{ 'día' if reserve_days == 1 else 'días' }}{% endif %}{% endif %}</p>
+                            {% if reserve_note %}<p class="text-xs text-purple-800 mt-1">Motivo: {{ reserve_note }}</p>{% endif %}
+                            <p class="text-xs text-purple-800 mt-1">
+                                Fuera de la cola y de los avisos. Cuando entre una propiedad nueva que encaje con su perfil, volverá sola a tu lista como comprador nuevo.
+                                {% if reserve_matches_since %}{{ reserve_matches_since }} {{ 'propiedad nueva compatible' if reserve_matches_since == 1 else 'propiedades nuevas compatibles' }} desde la reserva.{% endif %}
+                            </p>
+                            {% if reserve_review_due %}
+                            <p class="text-xs font-medium text-amber-800 mt-2">Lleva más tiempo del previsto sin propiedades compatibles: confirma si sigue buscando o cierra la alerta.</p>
+                            {% endif %}
+                        </div>
+                        {% endif %}
 
                         {# Plazo en horas hábiles (PLAN_RECORDATORIO_SIN_RESPUESTA.md §3.2): la regla
                            vencida en un aviso (ámbar; rojo el tercer intento) o, si aún no
@@ -457,12 +480,23 @@
                             <p class="text-xs text-gray-500 mt-1">Registra un seguimiento en la alerta anterior para desbloquearla.</p>
                         </div>
                         {% else %}
+                        {% if can_resume %}
+                        {# Retomar (PLAN_RESERVA_COMPRADORES.md D4): vuelve en proceso, fuera de la cola #}
+                        <form method="POST" action="/alerts/{{ alert.id }}/resume" data-once>
+                            {{ ui.button("Retomar comprador", "primary", type="submit", extra="w-full") }}
+                        </form>
+                        {% if reserve_review_due %}
+                        <form method="POST" action="/alerts/{{ alert.id }}/reserve-keep" data-once>
+                            {{ ui.button("Sigue buscando: seguir en reserva", "secondary", type="submit", extra="w-full") }}
+                        </form>
+                        {% endif %}
+                        {% endif %}
                         {% if alert.status != AlertStatus.COMPLETED %}
                         <button
                             onclick="openFollowUpModal()"
-                            class="w-full bg-green-600 text-white px-4 py-2 rounded-lg hover:bg-green-700 transition-colors text-sm font-medium"
+                            class="w-full {{ 'bg-white border border-gray-300 text-gray-700 hover:bg-gray-50' if is_reserved else 'bg-green-600 text-white hover:bg-green-700' }} px-4 py-2 rounded-lg transition-colors text-sm font-medium"
                         >
-                            Agregar Seguimiento
+                            {{ 'Seguir en reserva o cerrar' if is_reserved else 'Agregar Seguimiento' }}
                         </button>
                         {% endif %}
                         {% endif %}
@@ -559,11 +593,22 @@
         <div>
             <label for="followUpActionType" class="block text-sm font-medium text-gray-700 mb-1">Etapa de seguimiento <span class="text-red-500" aria-hidden="true">*</span></label>
             <select id="followUpActionType" name="action_type" required class="{{ ui.input_class }}" aria-describedby="followUpActionHelp">
+                {# Una alerta en reserva solo admite «Seguir en reserva» o cerrar; las etapas de
+                   progresión exigen retomar antes (PLAN_RESERVA_COMPRADORES.md §4.4) #}
+                {% if not is_reserved %}
                 <optgroup label="Seguimiento">
                     {% for value, label in FollowUpActionType.progression_stages() %}
                     <option value="{{ value }}">{{ label }}</option>
                     {% endfor %}
                 </optgroup>
+                {% endif %}
+                {% if show_reserve_stage %}
+                <optgroup label="Reserva (aparta la alerta)">
+                    {% for value, label in FollowUpActionType.reserve_stages() %}
+                    <option value="{{ value }}">{{ 'Seguir en reserva' if is_reserved else label }}</option>
+                    {% endfor %}
+                </optgroup>
+                {% endif %}
                 <optgroup label="Cierre (completa la alerta)">
                     {% for value, label in FollowUpActionType.closing_stages() %}
                     <option value="{{ value }}">{{ label }}</option>
@@ -571,6 +616,15 @@
                 </optgroup>
             </select>
             <p id="followUpActionHelp" class="text-xs text-gray-500 mt-1">Las opciones de cierre completan la alerta automáticamente.</p>
+            {% if show_reserve_stage %}
+            {# D6: aviso del stock compatible hoy; D1: qué hace la reserva #}
+            <div id="followUpReserveHint" class="hidden mt-2 rounded-xl border border-purple-200 bg-purple-50 p-3 text-xs text-purple-900" role="status">
+                <p>El comprador sale de tu cola y de los avisos, sin cerrarse. Cuando entre una propiedad nueva que encaje con su perfil, volverá solo a tu lista. Escribe el motivo en las notas.</p>
+                {% if reserve_matching_count %}
+                <p class="mt-1 font-medium text-amber-800">Hoy hay {{ reserve_matching_count }} {{ 'propiedad compatible' if reserve_matching_count == 1 else 'propiedades compatibles' }} con su perfil: revísalas en la Propuesta antes de reservar.</p>
+                {% endif %}
+            </div>
+            {% endif %}
             {# Etapa avanzada sin perfil (PLAN_PERFIL_OBLIGATORIO.md): no se deshabilita la opción;
                se avisa aquí y se desactiva Guardar. El servidor lo valida igualmente. #}
             <p id="followUpProfileBlocked" class="hidden text-xs text-red-600 mt-1" role="alert">Primero registra el perfil con Contactado</p>
@@ -603,7 +657,7 @@
             </label>
             <textarea id="followUpNotes" name="notes" rows="4" class="{{ ui.input_class }} resize-y"
                 placeholder="Describe qué ocurrió en este seguimiento"></textarea>
-            <p id="notesHint" class="text-xs text-gray-500 mt-1 hidden">Obligatorio al cerrar la alerta.</p>
+            <p id="notesHint" class="text-xs text-gray-500 mt-1 hidden">Obligatorio al cerrar la alerta o al reservar (el motivo).</p>
         </div>
 
         {{ ui.field("next_action_date", "Fecha de la próxima acción", type="datetime-local", optional_label=True, id="followUpNextDate") }}
@@ -616,6 +670,9 @@
 <script src="{{ static_url('/static/js/search-profile.js') }}"></script>
 <script>
 const CLOSING_STAGES = new Set({{ FollowUpActionType.CLOSING_STAGES | list | sort | tojson }});
+// Nota obligatoria: cierres y reserva (PLAN_RESERVA_COMPRADORES.md D1)
+const NOTE_REQUIRED_STAGES = new Set({{ FollowUpActionType.NOTE_REQUIRED_STAGES | list | sort | tojson }});
+const RESERVE_STAGE = {{ FollowUpActionType.EN_RESERVA | tojson }};
 // Perfil obligatorio (PLAN_PERFIL_OBLIGATORIO.md): etapas que lo exigen y estado del comprador.
 // Solo bloquea si el perfil es obligatorio (`profile_required`: Venta; PLAN_PERFIL_SOLO_VENTA.md)
 const PROFILE_REQUIRED_STAGES = new Set({{ FollowUpActionType.PROFILE_REQUIRED_STAGES | list | sort | tojson }});
@@ -639,14 +696,16 @@ function closeFollowUpModal() {
     const profile = document.getElementById('followUpProfile');
     const blocked = document.getElementById('followUpProfileBlocked');
     const submit = document.getElementById('followUpSubmit');
+    const reserveHint = document.getElementById('followUpReserveHint');
 
     if (!select || !notes || !form) return;
 
     function updateNotesState() {
-        const isClosing = CLOSING_STAGES.has(select.value);
-        notes.required = isClosing;
-        required.classList.toggle('hidden', !isClosing);
-        hint.classList.toggle('hidden', !isClosing);
+        const noteRequired = NOTE_REQUIRED_STAGES.has(select.value);
+        notes.required = noteRequired;
+        required.classList.toggle('hidden', !noteRequired);
+        hint.classList.toggle('hidden', !noteRequired);
+        if (reserveHint) reserveHint.classList.toggle('hidden', select.value !== RESERVE_STAGE);
     }
 
     // «Contactado» despliega el perfil; las etapas avanzadas sin perfil avisan y no se guardan

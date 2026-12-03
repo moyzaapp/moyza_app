@@ -49,6 +49,7 @@ from app.core.config import settings
 from app.core.constants import AlertStatus
 from app.core.constants import DashboardThresholds
 from app.core.constants import FollowUpActionType
+from app.core.constants import ManualResultKind
 from app.core.constants import PeriodType
 from app.core.constants import PropertyStatus
 from app.models.agent import Agent
@@ -115,6 +116,21 @@ PORTFOLIO_ORDER = (
     PropertyStatus.WITHDRAWN,
     PropertyStatus.ARCHIVED,
 )
+
+# Evento de la actividad reciente de cada tipo de registro manual
+# (`Closing.kind`; PLAN_CAPTACIONES_BAJADAS_MANUALES.md, D5). Captación y
+# bajada con el icono y el tono de sus eventos automáticos del CRM.
+MANUAL_FEED_EVENTS = {
+    ManualResultKind.CIERRE: {
+        "kind": "closing", "icon": "check", "tone": "green", "title": "Cierre", "date_text": "firmado",
+    },
+    ManualResultKind.CAPTACION: {
+        "kind": "captacion", "icon": "home", "tone": "gray", "title": "Captación", "date_text": "captada",
+    },
+    ManualResultKind.BAJADA: {
+        "kind": "bajada", "icon": "trending_down", "tone": "amber", "title": "Bajada", "date_text": "bajada",
+    },
+}
 
 WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 MONTHS_LONG = (
@@ -1185,6 +1201,20 @@ class DashboardService:
             .scalar()
         ) or 0
 
+    def reserve_review_days(self) -> int:
+        from app.services import alert_reserve_service
+        return alert_reserve_service.review_days()
+
+    def reserved_review_count(self, now: datetime) -> int:
+        """Compradores en reserva de la empresa con la revisión vencida (nunca rompe el Inicio)."""
+        import logging
+        from app.services import alert_reserve_service
+        try:
+            return alert_reserve_service.reserved_review_count(self.db, self.company_ids, now=now)
+        except Exception:
+            logging.getLogger(__name__).exception("No se pudieron contar las reservas por revisar")
+            return 0
+
     def attention(self, agents, pending: list, now: datetime, missing_targets=None) -> list:
         """Lista calculada (no son notificaciones), de más a menos urgente.
 
@@ -1214,6 +1244,18 @@ class DashboardService:
                          f"desde hace más de {DashboardThresholds.ABANDONED_BUYER_DAYS} días",
                 "text": "Siguen en «Pendiente» sin que nadie los haya atendido",
                 "href": "/alerts?status_filter=PENDING",
+            })
+
+        # Reservas con la revisión vencida (PLAN_RESERVA_COMPRADORES.md D5)
+        reserved_due = self.reserved_review_count(now)
+        if reserved_due:
+            items.append({
+                "tone": "amber",
+                "icon": "user",
+                "title": f"{reserved_due} {'comprador en reserva' if reserved_due == 1 else 'compradores en reserva'} "
+                         f"sin revisar desde hace más de {self.reserve_review_days()} días",
+                "text": "Sin propiedades nuevas compatibles desde que están en reserva: el agente debe confirmar si siguen buscando o cerrarlos",
+                "href": "/alerts?status_filter=RESERVED",
             })
 
         errors = self.whatsapp_errors_count(now)
@@ -1306,9 +1348,17 @@ class DashboardService:
         return "/visits"
 
     def activity_feed(self, now: Optional[datetime] = None, days: int = 30) -> list:
-        """Últimos eventos de la empresa, de 5 consultas acotadas por fecha y límite."""
+        """Últimos eventos de la empresa, de 5 consultas acotadas por fecha y límite.
+
+        Captaciones y bajadas salen de los registros manuales mientras su
+        indicador esté en `MANUAL_INDICATORS` (PLAN_CAPTACIONES_BAJADAS_MANUALES.md,
+        D5); si se quita la clave, vuelven las del CRM (fecha de entrada al
+        mercado e histórico de precios).
+        """
         from sqlalchemy.orm import joinedload
         from app.models.property_price_history import PropertyPriceHistory
+        # Lectura en cada llamada: el interruptor se puede cambiar (tests)
+        from app.services.performance_report_service import MANUAL_INDICATORS
 
         now = now or datetime.utcnow()
         since = now - timedelta(days=days)
@@ -1383,7 +1433,7 @@ class DashboardService:
                 **self._visit_event_company(visit),
             })
 
-        drops = (
+        drops = [] if "bajadas" in MANUAL_INDICATORS else (
             self.db.query(PropertyPriceHistory, Property)
             .join(Property, Property.id == PropertyPriceHistory.property_id)
             .filter(
@@ -1403,42 +1453,49 @@ class DashboardService:
                 "when": change.created_at, "href": f"/properties/{prop.id}",
             })
 
-        # Cierres registrados a mano (PLAN_CIERRES_MANUALES_Y_DIRECCIONES.md §2.1).
-        # El evento es el registro (created_at): un cierre metido tarde aparece
-        # al registrarse, con su fecha de firma en el texto. Un cierre compartido
-        # (PLAN_CIERRES_DOS_AGENTES.md) son dos registros con el mismo pair_key
-        # y created_at: un solo evento con los dos agentes ("Ana y Bea"), el del
-        # Agente 1 (id menor) primero.
+        # Resultados registrados a mano: cierres (PLAN_CIERRES_MANUALES_Y_DIRECCIONES.md
+        # §2.1) y, mientras su indicador sea manual, captaciones y bajadas
+        # (PLAN_CAPTACIONES_BAJADAS_MANUALES.md, D5). El evento es el registro
+        # (created_at): uno metido tarde aparece al registrarse, con su fecha en
+        # el texto. Uno compartido (PLAN_CIERRES_DOS_AGENTES.md) son dos
+        # registros con el mismo pair_key y created_at: un solo evento con los
+        # dos agentes ("Ana y Bea"), el del Agente 1 (id menor) primero.
+        manual_kinds = [kind for kind in MANUAL_INDICATORS.values() if kind in MANUAL_FEED_EVENTS]
         closings = (
             self.db.query(Closing)
             .options(joinedload(Closing.agent), joinedload(Closing.shared_with_agent),
                      joinedload(Closing.property))
-            .filter(Closing.company_id == self.company_id, Closing.created_at >= since)
+            .filter(
+                Closing.company_id == self.company_id,
+                Closing.kind.in_(manual_kinds),
+                Closing.created_at >= since,
+            )
             .order_by(Closing.created_at.desc(), Closing.id.asc())
             .limit(limit)
             .all()
-        )
+        ) if manual_kinds else []
         seen_pairs = set()
         for closing in closings:
             if closing.pair_key:
                 if closing.pair_key in seen_pairs:
                     continue
                 seen_pairs.add(closing.pair_key)
+            feed = MANUAL_FEED_EVENTS[closing.kind]
             subject = closing.property.title if closing.property and closing.property.title else closing.business_type
             names = [a.name for a in (closing.agent, closing.shared_with_agent) if a is not None]
             text_parts = [" y ".join(names) or None]
             if closing.property and closing.property.title:
                 text_parts.append(closing.business_type)
-            text_parts.append(f"firmado el {closing.closed_on.strftime('%d/%m/%Y')}")
+            text_parts.append(f"{feed['date_text']} el {closing.closed_on.strftime('%d/%m/%Y')}")
             events.append({
-                "kind": "closing", "icon": "check", "tone": "green", "cross": False,
-                "title": f"Cierre · {subject}",
+                "kind": feed["kind"], "icon": feed["icon"], "tone": feed["tone"], "cross": False,
+                "title": f"{feed['title']} · {subject}",
                 "text": " · ".join(p for p in text_parts if p),
                 "when": closing.created_at,
-                "href": f"/commercial-results?tab=cierres&year={closing.closed_on.year}",
+                "href": f"/commercial-results?tab=registros&year={closing.closed_on.year}&kind={closing.kind}",
             })
 
-        captures = (
+        captures = [] if "captaciones_crm" in MANUAL_INDICATORS else (
             self.db.query(Property)
             .options(joinedload(Property.agent))
             .filter(

@@ -54,7 +54,7 @@
 
 {# Mapa único de estados. Mantener sincronizado con references/tokens.md #}
 {% set _status_map = {
-    "alert":    { "PENDING": ("Pendiente", "amber"), "IN_PROGRESS": ("En proceso", "blue"), "COMPLETED": ("Completada", "green"), "CANCELLED": ("Cancelada", "gray") },
+    "alert":    { "PENDING": ("Pendiente", "amber"), "IN_PROGRESS": ("En proceso", "blue"), "COMPLETED": ("Completada", "green"), "CANCELLED": ("Cancelada", "gray"), "RESERVED": ("En reserva", "purple") },
     "priority": { "ALTA": ("Alta", "red"), "NORMAL": ("Normal", "blue"), "BAJA": ("Baja", "gray") },
     "log":      { "success": ("Exitoso", "green"), "failed": ("Fallido", "red"), "pending": ("Pendiente", "amber"), "skipped": ("Omitido", "gray") },
     "business": { "Venta": ("Venta", "blue"), "Alquiler": ("Alquiler", "amber") },

@@ -160,6 +160,8 @@ def test_candidatos(ctx):
     ids = {a.id for a in svc.candidate_alerts(ctx.db, ctx.prop)}
     # Abiertas de agentes activos con perfil completo, de las dos empresas
     assert ids == _ids(ctx, "a1", "a2", "b_moes", "b_moyza", "pepe")
+    # En reserva también (PLAN_RESERVA_COMPRADORES.md D2)
+    assert set(svc.CANDIDATE_STATUSES) == {AlertStatus.PENDING, AlertStatus.IN_PROGRESS, AlertStatus.RESERVED}
 
 
 def test_propiedad_no_activa_o_sin_captador(ctx):

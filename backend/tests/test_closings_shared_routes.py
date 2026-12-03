@@ -89,14 +89,14 @@ def _create(client, **data):
 
 
 def _closings_body(client):
-    return html.unescape(client.get(f"/commercial-results?tab=cierres&year={YEAR}")[1])
+    return html.unescape(client.get(f"/commercial-results?tab=registros&year={YEAR}")[1])
 
 
 def test_modal_con_agente_2(admin, setup):
     body = _closings_body(admin)
     assert 'id="closing_agent_2"' in body and 'name="agent_id_2"' in body
-    assert "Agente 1" in body and "(opcional, si cerraron entre dos)" in body
-    assert "El cierre cuenta para los dos agentes" in body
+    assert "Agente 1" in body and "(opcional, si fue entre dos)" in body
+    assert "Cuenta para los dos agentes" in body
     second = body.split('id="closing_agent_2"', 1)[1].split("</select>", 1)[0]
     assert f'<option value="{setup["bea_id"]}">{TAG} BEA</option>' in second
 
@@ -104,7 +104,7 @@ def test_modal_con_agente_2(admin, setup):
 def test_mismo_agente_dos_veces_no_crea_nada(admin, setup):
     status, _, headers = _create(admin, agent_id=setup["ana_id"], agent_id_2=setup["ana_id"],
                                  closed_on=f"{YEAR}-05-10", business_type="Venta")
-    assert status == 302 and headers.get("location") == "/commercial-results?tab=cierres"
+    assert status == 302 and headers.get("location") == "/commercial-results?tab=registros"
     assert "distintos" in _flash(headers)
     assert _closings(setup["ana_id"], setup["bea_id"]) == []
 
@@ -116,7 +116,7 @@ def test_alta_doble_fila_unica_lupa_csv_inicio_y_borrado(admin, setup):
     status, _, headers = _create(admin, agent_id=setup["ana_id"], agent_id_2=setup["bea_id"],
                                  closed_on=f"{YEAR}-05-20", business_type="Venta",
                                  property_id=setup["prop_id"], notes="Entre dos")
-    assert status == 302 and headers.get("location") == f"/commercial-results?tab=cierres&year={YEAR}"
+    assert status == 302 and headers.get("location") == f"/commercial-results?tab=registros&year={YEAR}"
     assert f"Cierre de {TAG} ANA y {TAG} BEA registrado" in _flash(headers)
 
     first, second = _closings(setup["ana_id"], setup["bea_id"])
@@ -133,9 +133,11 @@ def test_alta_doble_fila_unica_lupa_csv_inicio_y_borrado(admin, setup):
     assert row.count("data-delete-closing=") == 1
     assert f'data-delete-closing="/commercial-results/closings/{first.id}/delete"' in row
     assert 'data-closing-shared="1"' in row
-    assert "se quitará a los dos agentes" in body
-    totals = body.split('id="closingsTitle"', 1)[1].split("</p>", 1)[0]
-    assert re.search(r'tabular-nums">1</span> cierre · venta <span class="tabular-nums">1</span>', totals)
+    assert "se quitará a los dos" in body
+    # Totales por tipo (PLAN_CAPTACIONES_BAJADAS_MANUALES.md, D3): la operación cuenta 1 en Cierres
+    totals = body.split('data-records-total="cierre"', 1)[1].split("</div>", 1)[0]
+    assert re.search(r'tabular-nums">1</dd>', totals)
+    assert re.search(r'venta <span class="tabular-nums">1</span>', totals)
     assert re.search(r'tabular-nums">1</span> compartido entre dos agentes', totals)
 
     # Lupa y CSV de cada agente: el cierre cuenta 1 y lleva "con" el otro
@@ -164,6 +166,6 @@ def test_alta_doble_fila_unica_lupa_csv_inicio_y_borrado(admin, setup):
 
     # Borrado desde la fila: se van los dos registros
     status, _, headers = admin.post(f"/commercial-results/closings/{first.id}/delete", {})
-    assert status == 302 and headers.get("location") == f"/commercial-results?tab=cierres&year={YEAR}"
+    assert status == 302 and headers.get("location") == f"/commercial-results?tab=registros&year={YEAR}"
     assert "a los dos agentes" in _flash(headers)
     assert _closings(setup["ana_id"], setup["bea_id"]) == []

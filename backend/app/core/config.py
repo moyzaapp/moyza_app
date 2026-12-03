@@ -99,6 +99,12 @@ class Settings:
     # Habilitar/deshabilitar el recordatorio sin necesidad de eliminar el job
     BUYER_REMINDER_ENABLED: bool = os.getenv("BUYER_REMINDER_ENABLED", "true").lower() in {"1", "true", "yes", "on"}
 
+    # Reserva de compradores (PLAN_RESERVA_COMPRADORES.md D5): una reserva sin
+    # ningún cruce durante estos días recibe el aviso «¿Sigue buscando?» (y se
+    # repite cada tanto si nadie hace nada). El job diario se puede apagar.
+    BUYER_RESERVE_REVIEW_DAYS: int = int(os.getenv("BUYER_RESERVE_REVIEW_DAYS", "60"))
+    BUYER_RESERVE_ENABLED: bool = os.getenv("BUYER_RESERVE_ENABLED", "true").lower() in {"1", "true", "yes", "on"}
+
     # Revisión de las propiedades nuevas por el captador
     # (PLAN_REVISION_PROPIEDADES_NUEVAS.md §4.6). La ETL del CRM escribe en
     # `properties` desde fuera de la app: el job `register_property_reviews`

@@ -65,6 +65,9 @@ class NotificationKind:
     # propiedad (y empresa de la alerta) al darle el OK
     # (PLAN_COMPRADORES_COMPATIBLES_PROPIEDAD_NUEVA.md §4.4; lo emite property_match_service)
     PROPERTY_MATCH = "property_match"
+    # Reserva de compradores (PLAN_RESERVA_COMPRADORES.md D5): «¿Sigue
+    # buscando?» a los N días sin cruces; lo emite alert_reserve_service
+    BUYER_RESERVE_REVIEW = "buyer_reserve_review"
 
     # Los avisos de propiedades nuevas (violet) van en su propio cuadro del
     # Inicio del agente, separados de «Novedades»
@@ -86,6 +89,7 @@ class NotificationKind:
         PROPERTY_REVIEW_PENDING: ("clipboard", "violet"),
         PROPERTY_REVIEW_FIXED: ("clipboard", "violet"),
         PROPERTY_MATCH: ("users", "violet"),
+        BUYER_RESERVE_REVIEW: ("user", "amber"),
     }
 
     @classmethod

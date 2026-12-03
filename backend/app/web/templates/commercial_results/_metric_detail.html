@@ -11,6 +11,9 @@
     (decisión §4, nota).
   - Cierres: registros manuales del admin (fecha sin hora, operación,
     propiedad opcional y nota). PLAN_CIERRES_MANUALES_Y_DIRECCIONES.md §2.1.
+    `manual`: el indicador está en MANUAL_INDICATORS; captaciones y bajadas
+    registradas a mano se pintan como los cierres
+    (PLAN_CAPTACIONES_BAJADAS_MANUALES.md).
   - Hojas de visita: las de una propiedad externa (fuera del inventario)
     llevan el distintivo "Propiedad externa" y no enlazan. Son por agente, de
     cualquier empresa (PLAN_HOJAS_VISITA_POR_AGENTE.md, D6): las registradas
@@ -88,18 +91,18 @@
   <th scope="col" class="{{ th }}">Propiedad</th>
   <th scope="col" class="{{ th }}">Tipo</th>
   <th scope="col" class="{{ th }}">Origen</th>
-  {% elif key == 'captaciones_crm' %}
+  {% elif key == 'captaciones_crm' and not manual %}
   <th scope="col" class="{{ th }}">Entrada</th>
   <th scope="col" class="{{ th }}">Propiedad</th>
   <th scope="col" class="{{ th }}">Tipo</th>
   <th scope="col" class="{{ th_right }}">Precio</th>
-  {% elif key == 'bajadas' %}
+  {% elif key == 'bajadas' and not manual %}
   <th scope="col" class="{{ th }}">Fecha</th>
   <th scope="col" class="{{ th }}">Propiedad</th>
   <th scope="col" class="{{ th }}">Tipo</th>
   <th scope="col" class="{{ th_right }}">Precio</th>
   <th scope="col" class="{{ th }}">Motivo</th>
-  {% elif key == 'cierres' %}
+  {% elif manual %}
   <th scope="col" class="{{ th }}">Fecha</th>
   <th scope="col" class="{{ th }}">Operación</th>
   <th scope="col" class="{{ th }}">Propiedad</th>
@@ -116,8 +119,8 @@
 
 {% macro table_row(r) -%}
 <tr class="hover:bg-gray-50 transition-colors" data-metric-row>
-  {% if key == 'cierres' %}
-  {# Cierre manual: fecha sin hora ni zona horaria #}
+  {% if manual %}
+  {# Registro manual (cierre, captación o bajada): fecha sin hora ni zona horaria #}
   <td class="{{ td }} whitespace-nowrap tabular-nums">{{ r.date.strftime('%d/%m/%Y') }}</td>
   {% else %}
   {{ date_cell(r.date) }}
@@ -130,11 +133,11 @@
       {{ r.source or 'Sin origen' }}
       {% if r.status %}<span class="block mt-1">{{ ui.status_badge('alert', r.status) }}</span>{% endif %}
     </td>
-  {% elif key == 'captaciones_crm' %}
+  {% elif key == 'captaciones_crm' and not manual %}
     {{ property_cell(r) }}
     <td class="{{ td }}">{{ kind_badge(r.kind) }}</td>
     <td class="{{ td }} text-right tabular-nums whitespace-nowrap text-gray-900">{{ r.price | eur }}</td>
-  {% elif key == 'bajadas' %}
+  {% elif key == 'bajadas' and not manual %}
     {{ property_cell(r) }}
     <td class="{{ td }}">{{ kind_badge(r.kind) }}</td>
     <td class="{{ td }} text-right tabular-nums whitespace-nowrap">
@@ -142,7 +145,7 @@
       <span class="block text-gray-900 font-medium">{{ r.new_price | eur }}</span>
     </td>
     <td class="{{ td }}">{{ r.reason or '–' }}</td>
-  {% elif key == 'cierres' %}
+  {% elif manual %}
     <td class="{{ td }}">
       {{ kind_badge(r.kind) }}
       {% if r.shared_with %}<span class="block text-xs text-gray-500 mt-1">con {{ r.shared_with }}</span>{% endif %}

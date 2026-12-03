@@ -140,6 +140,24 @@ def notify_buyer_callbacks(now: datetime = None):
         db.close()
 
 
+def review_reserved_alerts(now: datetime = None):
+    """Compradores en reserva sin cruces (PLAN_RESERVA_COMPRADORES.md D5): aviso «¿Sigue buscando?».
+
+    Diario, a la misma hora que el recordatorio de compradores. Devuelve el
+    resumen de `run_reserve_reviews`.
+    """
+    if not settings.BUYER_RESERVE_ENABLED:
+        return None
+    from app.services.alert_reserve_service import run_reserve_reviews
+    db = SessionLocal()
+    try:
+        return run_reserve_reviews(db, now=now)
+    except Exception as e:
+        logger.error(f"Error en review_reserved_alerts: {e}", exc_info=True)
+    finally:
+        db.close()
+
+
 def register_property_reviews(now: datetime = None):
     """Propiedades nuevas por revisar (PLAN_REVISION_PROPIEDADES_NUEVAS.md §4.6).
 
@@ -359,6 +377,19 @@ def start_scheduler():
         minute=0,
         timezone="Europe/Madrid",
         id="send_buyer_reminders",
+        replace_existing=True
+    )
+
+    # Compradores en reserva por revisar (PLAN_RESERVA_COMPRADORES.md D5):
+    # diario, cinco minutos después del recordatorio de compradores
+    scheduler.add_job(
+        review_reserved_alerts,
+        "cron",
+        day_of_week="mon-fri",
+        hour=settings.BUYER_REMINDER_HOUR,
+        minute=5,
+        timezone="Europe/Madrid",
+        id="review_reserved_alerts",
         replace_existing=True
     )
 

@@ -207,6 +207,12 @@ class PropertyAlert(Base):
         server_default=text("false")
     )
 
+    # Reserva (PLAN_RESERVA_COMPRADORES.md §4.1): cuándo entró (la última vez)
+    # en `AlertStatus.RESERVED` y último aviso «¿Sigue buscando?». Se vacían al
+    # despertar, retomar o cerrar. Los escribe solo `alert_reserve_service`.
+    reserved_at = Column(DateTime, nullable=True)
+    reserve_reminded_at = Column(DateTime, nullable=True)
+
     # Relaciones. `property` puede ser None (búsqueda sin propiedad asociada):
     # todo acceso a `alert.property.<algo>` debe protegerse.
     property = relationship(

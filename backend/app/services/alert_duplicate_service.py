@@ -34,7 +34,9 @@ from app.services.company_scope import scope_alerts, scope_buyers
 from app.web.template_env import madrid_dt
 
 
-OPEN_STATUSES = (AlertStatus.PENDING, AlertStatus.IN_PROGRESS)
+# Abiertas y en reserva (PLAN_RESERVA_COMPRADORES.md D2): una reserva del
+# comprador cuenta como búsqueda viva para no duplicarla
+OPEN_STATUSES = (AlertStatus.PENDING, AlertStatus.IN_PROGRESS, AlertStatus.RESERVED)
 
 # Ventana para considerar "reciente" una alerta ya cerrada
 RECENT_CLOSED_DAYS = 30
@@ -47,6 +49,7 @@ STATUS_LABELS = {
     AlertStatus.IN_PROGRESS: "En proceso",
     AlertStatus.COMPLETED: "Completada",
     AlertStatus.CANCELLED: "Cancelada",
+    AlertStatus.RESERVED: "En reserva",
 }
 
 ALERT_TYPE_LABELS = {

@@ -2,72 +2,15 @@
    Contexto: agents (empresa activa, principal), companion_agents (todas las
    empresas, agrupados: [{label, agents}]), is_admin, current_agent,
    principal_agent, selected_agent_id, selected_companion_agent_id y, en
-   edición, visit + agents_locked. #}
-<div class="col-span-full border border-gray-200 rounded-xl p-3 sm:p-4" id="visit-agents">
+   edición, visit + agents_locked + companion_editable (admin en visita
+   firmada o completada: el principal queda fijo, el acompañante se puede
+   cambiar; PLAN_VISITAS_EDITAR_ACOMPANANTE_ADMIN.md §3.4). #}
 
-    <p class="text-xs sm:text-sm font-semibold text-gray-800 mb-3">
-        Agentes de la visita
-    </p>
-
-    {% if agents_locked %}
-
-    <div class="flex items-start gap-2 text-xs sm:text-sm text-gray-700">
-        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 sm:h-5 sm:w-5 flex-shrink-0 text-gray-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
-        </svg>
-        <div>
-            <p>
-                Realizada por: <span class="font-medium">{{ visit.signing_agent.name if visit.signing_agent else '-' }}</span>{% if visit.companion_agent %} · con <span class="font-medium">{{ visit.companion_agent.name }}</span>{% endif %}
-            </p>
-            <p class="text-xs text-gray-500 mt-1">Fijado al firmar la ficha</p>
-            {% if visit.agent_signatures_confirmed %}
-            <p class="text-xs text-gray-500 mt-1">Firmas de los agentes confirmadas el {{ visit.agent_signatures_confirmed_at | madrid_dt("%d/%m/%Y %H:%M") }}</p>
-            {% endif %}
-        </div>
-    </div>
-
-    {% else %}
-
-    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
-
-        <div>
-
-            {% if is_admin %}
-
-            <label for="visit-agent-select" class="block text-sm font-medium text-gray-700 mb-1">
-                Realizada por <span class="text-red-500" aria-hidden="true">*</span>
-            </label>
-
-            <select
-                name="agent_id"
-                id="visit-agent-select"
-                required
-                class="w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500/40 focus:border-blue-500"
-            >
-                <option value="">Selecciona un agente</option>
-                {% for agent in agents %}
-                <option value="{{ agent.id }}" {% if agent.id == selected_agent_id %}selected{% endif %}>{{ agent.name }}{% if agent.is_active is false %} (baja){% endif %}</option>
-                {% endfor %}
-            </select>
-
-            {% elif principal_agent %}
-
-            <span class="block text-sm font-medium text-gray-700 mb-1">Realizada por</span>
-            <input type="hidden" name="agent_id" id="visit-agent-select" value="{{ principal_agent.id }}">
-            <p class="w-full border border-gray-200 bg-gray-50 p-2 sm:p-3 rounded-xl text-sm sm:text-base text-gray-800">
-                {{ principal_agent.name }}
-            </p>
-
-            {% else %}
-
-            <span class="block text-sm font-medium text-gray-700 mb-1">Realizada por</span>
-            <p class="w-full border border-red-200 bg-red-50 p-2 sm:p-3 rounded-xl text-xs sm:text-sm text-red-700">
-                Tu usuario no está vinculado a una ficha de agente; no puedes registrar visitas.
-            </p>
-
-            {% endif %}
-
-        </div>
+{# Radios "Solo / Acompañado" + select del acompañante, compartidos por la
+   rama editable y por la del admin en visita bloqueada. Solo se pinta una
+   rama por página, así que los ids no se repiten. `exclude_id`: agente que
+   no se ofrece como acompañante (el principal fijo). #}
+{% macro companion_fields(companion_agents, selected_companion_agent_id, exclude_id=None, help_text='Puede ser un agente de cualquier empresa.') %}
 
         <div>
 
@@ -115,7 +58,7 @@
                 <option value="">Selecciona un agente</option>
                 {% for group in companion_agents %}
                 {# Un agente no puede acompañarse a sí mismo: no se le ofrece #}
-                {% set group_agents = group.agents | rejectattr('id', 'equalto', principal_agent.id) | list if (not is_admin and principal_agent) else group.agents %}
+                {% set group_agents = group.agents | rejectattr('id', 'equalto', exclude_id) | list if exclude_id else group.agents %}
                 {% if group_agents %}
                 <optgroup label="{{ group.label }}">
                     {% for agent in group_agents %}
@@ -127,13 +70,118 @@
             </select>
 
             <p id="companion-agent-help" class="text-xs text-gray-500 mt-1">
-                Puede ser un agente de cualquier empresa.
+                {{ help_text }}
             </p>
 
         </div>
 
+{% endmacro %}
+
+<div class="col-span-full border border-gray-200 rounded-xl p-3 sm:p-4" id="visit-agents">
+
+    <p class="text-xs sm:text-sm font-semibold text-gray-800 mb-3">
+        Agentes de la visita
+    </p>
+
+    {% if agents_locked %}
+
+    <div class="flex items-start gap-2 text-xs sm:text-sm text-gray-700">
+        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 sm:h-5 sm:w-5 flex-shrink-0 text-gray-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+        </svg>
+        <div>
+            <p>
+                Realizada por: <span class="font-medium">{{ visit.signing_agent.name if visit.signing_agent else '-' }}</span>{% if visit.companion_agent and not companion_editable %} · con <span class="font-medium">{{ visit.companion_agent.name }}</span>{% endif %}
+            </p>
+            <p class="text-xs text-gray-500 mt-1">Fijado al firmar la ficha</p>
+            {% if visit.agent_signatures_confirmed and not companion_editable %}
+            <p class="text-xs text-gray-500 mt-1">Firmas de los agentes confirmadas el {{ visit.agent_signatures_confirmed_at | madrid_dt("%d/%m/%Y %H:%M") }}</p>
+            {% endif %}
+        </div>
     </div>
 
+    {% if companion_editable %}
+
+    {# Admin en visita firmada/completada: el principal sigue fijo (es el nombre
+       que firmó el cliente) y el acompañante se puede añadir, cambiar o quitar.
+       Los radios envían siempre `visit_mode`; sin él la ruta conserva los
+       agentes actuales. #}
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 mt-3 pt-3 border-t border-gray-100">
+        {{ companion_fields(
+            companion_agents,
+            selected_companion_agent_id,
+            exclude_id=(visit.signing_agent.id if visit.signing_agent else None),
+            help_text='El acompañante debe tener firma registrada. Al guardar se actualizará la ficha PDF.'
+        ) }}
+    </div>
+
+    {% if visit.agent_signatures_confirmed_at %}
+    <div class="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900 flex items-start gap-2" role="status">
+        <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126ZM12 15.75h.007v.008H12v-.008Z" />
+        </svg>
+        <p class="text-xs sm:text-sm min-w-0">
+            Si cambias al acompañante, la confirmación de firmas del {{ visit.agent_signatures_confirmed_at | madrid_dt("%d/%m/%Y %H:%M") }} se anula.
+        </p>
+    </div>
+    {% endif %}
+
+    {% endif %}
+
+    {% else %}
+
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+
+        <div>
+
+            {% if is_admin %}
+
+            <label for="visit-agent-select" class="block text-sm font-medium text-gray-700 mb-1">
+                Realizada por <span class="text-red-500" aria-hidden="true">*</span>
+            </label>
+
+            <select
+                name="agent_id"
+                id="visit-agent-select"
+                required
+                class="w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500/40 focus:border-blue-500"
+            >
+                <option value="">Selecciona un agente</option>
+                {% for agent in agents %}
+                <option value="{{ agent.id }}" {% if agent.id == selected_agent_id %}selected{% endif %}>{{ agent.name }}{% if agent.is_active is false %} (baja){% endif %}</option>
+                {% endfor %}
+            </select>
+
+            {% elif principal_agent %}
+
+            <span class="block text-sm font-medium text-gray-700 mb-1">Realizada por</span>
+            <input type="hidden" name="agent_id" id="visit-agent-select" value="{{ principal_agent.id }}">
+            <p class="w-full border border-gray-200 bg-gray-50 p-2 sm:p-3 rounded-xl text-sm sm:text-base text-gray-800">
+                {{ principal_agent.name }}
+            </p>
+
+            {% else %}
+
+            <span class="block text-sm font-medium text-gray-700 mb-1">Realizada por</span>
+            <p class="w-full border border-red-200 bg-red-50 p-2 sm:p-3 rounded-xl text-xs sm:text-sm text-red-700">
+                Tu usuario no está vinculado a una ficha de agente; no puedes registrar visitas.
+            </p>
+
+            {% endif %}
+
+        </div>
+
+        {{ companion_fields(
+            companion_agents,
+            selected_companion_agent_id,
+            exclude_id=(principal_agent.id if (not is_admin and principal_agent) else None)
+        ) }}
+
+    </div>
+
+    {% endif %}
+
+    {% if not agents_locked or companion_editable %}
     <script>
     (function () {
         var wrapper = document.getElementById('companion-agent-wrapper');
@@ -174,7 +222,6 @@
         syncPrincipal();
     })();
     </script>
-
     {% endif %}
 
 </div>

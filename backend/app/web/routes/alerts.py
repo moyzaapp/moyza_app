@@ -68,6 +68,8 @@ from app.services.alert_duplicate_service import (
 from app.services import buyer_matching
 from app.services.company_service import branding_for
 from app.services import alert_assignment_service as assignment
+from app.services import alert_reserve_service as reserve_svc
+from app.models.property_buyer_match import PropertyBuyerMatch
 from app.services import alert_view
 from app.services import buyer_attention_service
 from app.services.buyer_export_service import build_buyers_workbook
@@ -421,6 +423,8 @@ def _search_link_denied(alert: PropertyAlert, current_user, db: Session,
     la alerta lo requiere (`buyer_matching.profile_required`: Venta; en
     Alquiler se asocia sin perfil, PLAN_PERFIL_SOLO_VENTA.md).
     """
+    if alert.status == AlertStatus.RESERVED:
+        return reserve_svc.RESERVED_MESSAGE
     if alert.status not in OPEN_ALERT_STATUSES:
         return "La alerta está cerrada"
     if not is_admin(current_user):
@@ -437,6 +441,62 @@ def _search_link_denied(alert: PropertyAlert, current_user, db: Session,
 def _alert_criteria(alert: PropertyAlert) -> Optional[BuyerSearchCriteria]:
     """Perfil de búsqueda del comprador de la alerta (uno por comprador), o None."""
     return alert.buyer.search_criteria if alert.buyer is not None else None
+
+
+def _reserve_info(db: Session, alerts, now: Optional[datetime] = None) -> dict:
+    """{alert_id: {"since", "days", "review_due"}} de las alertas en reserva (PLAN_RESERVA_COMPRADORES.md)."""
+    now = now or datetime.utcnow()
+    info = {}
+    for alert in alerts:
+        if alert.status != AlertStatus.RESERVED:
+            continue
+        since = alert.reserved_at
+        info[alert.id] = {
+            "since": since,
+            "days": (now - since).days if since else None,
+            "review_due": reserve_svc.needs_review(db, alert, now),
+        }
+    return info
+
+
+def _reserve_context(db: Session, alert: PropertyAlert, own_agent, admin_view: bool, follow_ups) -> dict:
+    """Variables de la reserva para el detalle (PLAN_RESERVA_COMPRADORES.md §4.7)."""
+    now = datetime.utcnow()
+    is_reserved = alert.status == AlertStatus.RESERVED
+    can_act = admin_view or (own_agent is not None and alert.agent_id == own_agent.id)
+    # El grupo «Reserva» del modal: abierta o ya reservada («Seguir en reserva»),
+    # de Venta y con comprador; el perfil se comprueba al guardar
+    show_reserve_stage = (
+        can_act
+        and alert.buyer is not None
+        and buyer_matching.profile_applies(alert.business_type)
+        and (alert.status in OPEN_ALERT_STATUSES or is_reserved)
+    )
+    ctx = {
+        "is_reserved": is_reserved,
+        "show_reserve_stage": show_reserve_stage,
+        "can_resume": is_reserved and can_act,
+        "reserve_stage": FollowUpActionType.EN_RESERVA,
+        "reserve_since": alert.reserved_at,
+        "reserve_days": (now - alert.reserved_at).days if alert.reserved_at else None,
+        "reserve_review_due": False,
+        "reserve_note": None,
+        "reserve_matches_since": 0,
+        # D6: propiedades compatibles hoy, para avisar antes de reservar
+        "reserve_matching_count": reserve_svc.matching_count_for_alert(db, alert) if show_reserve_stage else 0,
+    }
+    if is_reserved:
+        ctx["reserve_review_due"] = reserve_svc.needs_review(db, alert, now)
+        reserves = [f for f in follow_ups if f.action_type == FollowUpActionType.EN_RESERVA]
+        if reserves:
+            ctx["reserve_note"] = max(reserves, key=lambda f: f.created_at or datetime.min).notes
+        if alert.reserved_at is not None:
+            ctx["reserve_matches_since"] = (
+                db.query(PropertyBuyerMatch)
+                .filter(PropertyBuyerMatch.alert_id == alert.id, PropertyBuyerMatch.created_at >= alert.reserved_at)
+                .count()
+            )
+    return ctx
 
 
 def _profile_pending(alert: PropertyAlert, business_type: Optional[str] = None) -> bool:
@@ -705,6 +765,7 @@ async def alerts_page(
     pending_count = status_counts.get(AlertStatus.PENDING, 0)
     in_progress_count = status_counts.get(AlertStatus.IN_PROGRESS, 0)
     completed_count = status_counts.get(AlertStatus.COMPLETED, 0)
+    reserved_count = status_counts.get(AlertStatus.RESERVED, 0)
 
     # Filtro por estado (multi-select). Sin estados marcados y sin texto se
     # muestran solo las abiertas; sin estados y con texto, todas.
@@ -915,6 +976,9 @@ async def alerts_page(
     # (PLAN_SIN_ACTIVIDAD_AGENTES.md D1 y D2).
     alert_attention = buyer_attention_service.evaluate_alerts(alerts, include_stalled=admin_view)
 
+    # En reserva (PLAN_RESERVA_COMPRADORES.md D8): desde cuándo y si toca revisarla
+    reserve_info = _reserve_info(db, [a for a in alerts if a.status == AlertStatus.RESERVED])
+
     # Ceder desde el listado (PLAN_CEDER_COMPRADORES.md §5): solo el agente y
     # solo en las filas que aún puede ceder (abiertas, suyas y en plazo). Los
     # destinos son de la empresa de la alerta: en la vista unificada, un grupo
@@ -950,6 +1014,8 @@ async def alerts_page(
             "pending_count": pending_count,
             "in_progress_count": in_progress_count,
             "completed_count": completed_count,
+            "reserved_count": reserved_count,
+            "reserve_info": reserve_info,
             "agents": agents,
             "assignable_groups": assignable_groups,
             "other_company_alerts": other_company_alerts,
@@ -1889,6 +1955,11 @@ async def alert_detail(
     attention = clock if clock is not None and clock.overdue else None
     upcoming_clocks = [clock] if clock is not None and not clock.overdue else []
 
+    # Reserva (PLAN_RESERVA_COMPRADORES.md): estado, banner, botones y el grupo
+    # «Reserva» del modal (solo si se puede reservar: Venta, con comprador, y
+    # el agente de la alerta o el admin; el perfil se exige al guardar)
+    reserve_ctx = _reserve_context(db, alert, own_agent, admin_view, all_follow_ups)
+
     # Hasta cuándo puede ceder: el reloj de la cesión sigue contando desde la
     # última gestión aunque el agente ya no vea «Plazo de gestión»
     # (PLAN_SIN_ACTIVIDAD_AGENTES.md §3.2), así que la fecha va junto al botón.
@@ -1923,6 +1994,7 @@ async def alert_detail(
             "cession_groups": cession_groups,
             "cession_deadline": cession_deadline,
             "cession_expired_message": assignment.CESSION_EXPIRED_MESSAGE,
+            **reserve_ctx,
             "attention": attention,
             "upcoming_clocks": upcoming_clocks,
             "RULE_CALLBACK": buyer_attention_service.RULE_CALLBACK,
@@ -3299,10 +3371,47 @@ async def add_follow_up(
             set_flash(response, "error", "Tipo de acción no válido")
         return response
 
-    # Notas obligatorias al cerrar
-    if action_type in FollowUpActionType.CLOSING_STAGES and not (notes or "").strip():
+    # Notas obligatorias al cerrar y al reservar (el motivo)
+    if action_type in FollowUpActionType.NOTE_REQUIRED_STAGES and not (notes or "").strip():
         response = RedirectResponse(url=f"/alerts/{alert_id}", status_code=302)
-        set_flash(response, "error", "Debes escribir una nota al cerrar la alerta")
+        if action_type in FollowUpActionType.RESERVE_STAGES:
+            set_flash(response, "error", "Escribe el motivo de la reserva")
+        else:
+            set_flash(response, "error", "Debes escribir una nota al cerrar la alerta")
+        return response
+
+    # Reserva (PLAN_RESERVA_COMPRADORES.md D1): solo Venta con comprador y
+    # perfil completo (lo comprueba `can_reserve`; el perfil pendiente ya
+    # redirige arriba como etapa que lo exige). Sobre una alerta reservada,
+    # «Seguir en reserva». Las etapas de progresión exigen retomar antes.
+    if alert.status == AlertStatus.RESERVED and action_type not in (
+            FollowUpActionType.RESERVE_STAGES | FollowUpActionType.CLOSING_STAGES):
+        response = RedirectResponse(url=f"/alerts/{alert_id}", status_code=302)
+        set_flash(response, "error", "El comprador está en reserva: retómalo para registrar seguimientos")
+        return response
+    if action_type in FollowUpActionType.RESERVE_STAGES:
+        agent_for_reserve = None if is_admin(current_user) else get_agent_from_user(current_user, db)
+        denied = reserve_svc.can_reserve(alert, agent_for_reserve, is_admin(current_user))
+        if denied:
+            response = RedirectResponse(url=f"/alerts/{alert_id}", status_code=302)
+            set_flash(response, "error", denied)
+            return response
+        try:
+            if alert.status == AlertStatus.RESERVED:
+                reserve_svc.keep_reserved(db, alert, current_user, notes)
+                response = RedirectResponse(url=f"/alerts/{alert_id}", status_code=302)
+                set_flash(response, "success", f"{alert.lead_name or 'El comprador'} sigue en reserva")
+                return response
+            reserve_svc.reserve(db, alert, current_user, notes)
+        except reserve_svc.AlertReserveError as e:
+            db.rollback()
+            response = RedirectResponse(url=f"/alerts/{alert_id}", status_code=302)
+            set_flash(response, "error", str(e))
+            return response
+        notification_service.safe_resolve_buyer_notifications(db, alert_id)
+        response = RedirectResponse(url="/alerts", status_code=302)
+        set_flash(response, "success",
+                  f"{alert.lead_name or 'Comprador'} en reserva: te avisaremos cuando entre una propiedad que encaje")
         return response
 
     # Perfil del comprador (PLAN_PERFIL_OBLIGATORIO.md), obligatorio solo si
@@ -3431,6 +3540,59 @@ async def add_follow_up(
         response = RedirectResponse(url=f"/alerts/{alert_id}", status_code=302)
         set_flash(response, "error", "Ocurrió un error al agregar el seguimiento")
         return response
+
+
+@router.post("/alerts/{alert_id}/resume")
+async def resume_alert(alert_id: int, request: Request, db: Session = Depends(get_db)):
+    """«Retomar» un comprador en reserva (PLAN_RESERVA_COMPRADORES.md D4).
+
+    El agente de la alerta o el admin. Vuelve como alerta en proceso del
+    mismo agente, fuera de la cola y con el reloj «Sin gestionar» de cero.
+    """
+    current_user = request.state.user
+    alert = get_alert_in_company(db, alert_id, get_company_ids(request))
+    if not alert:
+        response = RedirectResponse(url="/alerts", status_code=302)
+        set_flash(response, "error", "Alerta no encontrada")
+        return response
+    agent = None if is_admin(current_user) else get_agent_from_user(current_user, db)
+    denied = reserve_svc.can_resume(alert, agent, is_admin(current_user))
+    if denied:
+        response = RedirectResponse(url=f"/alerts/{alert_id}", status_code=302)
+        set_flash(response, "error", denied)
+        return response
+    try:
+        reserve_svc.wake(db, alert, by_user=current_user, status=AlertStatus.IN_PROGRESS)
+    except reserve_svc.AlertReserveError as e:
+        db.rollback()
+        response = RedirectResponse(url=f"/alerts/{alert_id}", status_code=302)
+        set_flash(response, "error", str(e))
+        return response
+    response = RedirectResponse(url=f"/alerts/{alert_id}", status_code=302)
+    set_flash(response, "success", f"{alert.lead_name or 'Comprador'} retomado: registra un seguimiento")
+    return response
+
+
+@router.post("/alerts/{alert_id}/reserve-keep")
+async def keep_alert_reserved(alert_id: int, request: Request, notes: str = Form(None),
+                              db: Session = Depends(get_db)):
+    """«Seguir en reserva» (PLAN_RESERVA_COMPRADORES.md D5): reinicia el plazo de revisión."""
+    current_user = request.state.user
+    alert = get_alert_in_company(db, alert_id, get_company_ids(request))
+    if not alert:
+        response = RedirectResponse(url="/alerts", status_code=302)
+        set_flash(response, "error", "Alerta no encontrada")
+        return response
+    agent = None if is_admin(current_user) else get_agent_from_user(current_user, db)
+    denied = reserve_svc.can_resume(alert, agent, is_admin(current_user))
+    if denied:
+        response = RedirectResponse(url=f"/alerts/{alert_id}", status_code=302)
+        set_flash(response, "error", denied)
+        return response
+    reserve_svc.keep_reserved(db, alert, current_user, notes)
+    response = RedirectResponse(url=f"/alerts/{alert_id}", status_code=302)
+    set_flash(response, "success", f"{alert.lead_name or 'El comprador'} sigue en reserva")
+    return response
 
 
 @router.post("/alerts/{alert_id}/register-contact")
@@ -3841,6 +4003,15 @@ async def buyer_detail(
     # y su lista de interés, para marcar «En su lista» en las compatibles
     work_alert = _buyer_work_alert(db, buyer, current_user)
     work_interest_ids = {p.id for p in work_alert.interest_properties} if work_alert is not None else set()
+    # Sin alerta abierta pero con una en reserva (PLAN_RESERVA_COMPRADORES.md D8):
+    # el banner ofrece retomarla en lugar de crear una búsqueda nueva
+    reserved_alert = None
+    if work_alert is None:
+        reserved_query = db.query(PropertyAlert).filter(PropertyAlert.buyer_id == buyer.id,
+                                                        PropertyAlert.status == AlertStatus.RESERVED)
+        if not admin_view:
+            reserved_query = reserved_query.filter(PropertyAlert.agent_id == (own_agent.id if own_agent else -1))
+        reserved_alert = reserved_query.order_by(date_order.desc(), PropertyAlert.id.desc()).first()
     buyer_sent_dates = {}
     if send_alert is not None and buyer_alerts:
         buyer_sent_dates = sent_dates(
@@ -3890,6 +4061,7 @@ async def buyer_detail(
             "sent_dates": buyer_sent_dates,
             "work_alert": work_alert,
             "work_interest_ids": work_interest_ids,
+            "reserved_alert": reserved_alert,
             "tab": tab,
             "AlertStatus": AlertStatus,
             "AlertPriority": AlertPriority,

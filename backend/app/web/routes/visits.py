@@ -49,8 +49,11 @@ from app.services.company_scope import (
     get_visit_in_company,
     get_visitable_property,
 )
+from app.services.visit_agents import COMPANION_CHANGED_BY_ADMIN_EVENT
 from app.services.visit_agents import VisitAgentsError
 from app.services.visit_agents import companion_agent_groups
+from app.services.visit_agents import companion_change_action
+from app.services.visit_agents import companion_editable_by_admin
 from app.services.visit_agents import parse_visit_agents
 from app.services.visit_agents import visit_agents_locked
 from app.web.dependencies.company import get_active_company
@@ -357,6 +360,50 @@ def visit_sheet_filename(visit) -> str:
     return f"ficha_visita_{visit.property_id or 'externa'}_{visit.id}_{uuid4().hex[:8]}.pdf"
 
 
+VISIT_SHEETS_DIR = Path("storage/visit_sheets")
+
+
+def replace_visit_sheet(db: Session, visit) -> Path:
+    """Genera la ficha PDF de la visita y sustituye la anterior solo si sale bien.
+
+    PLAN_VISITAS_EDITAR_ACOMPANANTE_ADMIN.md §3.2 (decisión 5): se genera a un
+    archivo nuevo; si falla la generación o el commit, se borra el nuevo a
+    medias, la ficha anterior queda intacta y se relanza. Si sale bien, se
+    guarda en la visita y después se borra el archivo anterior. Devuelve la
+    ruta del nuevo.
+    """
+    VISIT_SHEETS_DIR.mkdir(parents=True, exist_ok=True)
+    filename = visit_sheet_filename(visit)
+    output_path = VISIT_SHEETS_DIR / filename
+    old_filepath = visit.visit_sheet_filepath
+
+    try:
+        generate_visit_sheet(
+            property_item=visit.subject,
+            visit=visit,
+            agent=visit.signing_agent,
+            companion_agent=visit.companion_agent,
+            output_path=str(output_path)
+        )
+        visit.visit_sheet_filename = filename
+        visit.visit_sheet_filepath = str(output_path)
+        visit.visit_sheet_generated_at = datetime.utcnow()
+        db.commit()
+    except Exception:
+        db.rollback()
+        output_path.unlink(missing_ok=True)
+        raise
+
+    if old_filepath and old_filepath != str(output_path):
+        try:
+            Path(old_filepath).unlink(missing_ok=True)
+        except OSError:
+            # La visita ya apunta a la nueva: el archivo viejo solo ocupa disco
+            logger.warning("No se pudo borrar la ficha anterior: %s", old_filepath)
+
+    return output_path
+
+
 # Select "Empresa" del alta de visita (agente en vista unificada con varias empresas)
 VISIT_COMPANY_FIELD = "visit_company_id"
 
@@ -438,6 +485,9 @@ def _visit_agents_context(request: Request, db: Session, property_item, visit=No
     - `selected_agent_id` / `selected_companion_agent_id`: valores iniciales
       de los selects (el admin parte del captador en el alta; en una visita
       externa, `property_item` None, sin preselección).
+    - `companion_editable`: visita firmada o completada abierta por el admin;
+      el principal sigue fijo pero puede cambiar al acompañante (False en el
+      alta, PLAN_VISITAS_EDITAR_ACOMPANANTE_ADMIN.md §3.4).
     """
     current_user = request.state.user
     current_agent = get_agent_from_user(current_user, db)
@@ -483,6 +533,7 @@ def _visit_agents_context(request: Request, db: Session, property_item, visit=No
         "principal_agent": principal_agent,
         "selected_agent_id": selected_agent_id,
         "selected_companion_agent_id": selected_companion_agent_id,
+        "companion_editable": companion_editable_by_admin(visit, current_user),
     }
 
 
@@ -1502,7 +1553,8 @@ async def update_visit(
         return response
     purchase_fees = PropertyVisit.normalize_purchase_fees(purchase_fees)
 
-    # Agentes: fijos si la visita ya está firmada/completada (decisión 9)
+    # Agentes: fijos si la visita ya está firmada/completada (decisión 9),
+    # salvo el acompañante para el admin (PLAN_VISITAS_EDITAR_ACOMPANANTE_ADMIN.md)
     try:
         agent_id, companion_agent_id = parse_visit_agents(
             form,
@@ -1528,9 +1580,22 @@ async def update_visit(
 
     previous_agents = (visit.agent_id, visit.companion_agent_id)
 
+    # Acompañante cambiado por el admin tras la firma: la confirmación de
+    # firmas se refería a otra pareja y se anula (decisión 4)
+    admin_companion_action = (
+        companion_change_action(previous_agents[1], companion_agent_id)
+        if companion_editable_by_admin(visit, request.state.user)
+        else None
+    )
+    previous_confirmed_at = visit.agent_signatures_confirmed_at
+
     try:
         visit.agent_id = agent_id
         visit.companion_agent_id = companion_agent_id
+        if admin_companion_action:
+            visit.agent_signatures_confirmed_at = None
+            visit.agent_signatures_confirmed_by = None
+            visit.agent_signatures_confirmed_ip = None
         visit.visitor_name = visitor_name
         visit.dni = form.get("dni") or None
         visit.phone = phone
@@ -1564,55 +1629,45 @@ async def update_visit(
                     'companion_agent_id': companion_agent_id
                 }
             )
+            if admin_companion_action:
+                # Después de agents_updated: es el último y el que lee el pie del PDF
+                log_visit_event(
+                    visit=visit,
+                    event_type=COMPANION_CHANGED_BY_ADMIN_EVENT,
+                    db=db,
+                    request=request,
+                    event_data={
+                        'previous_companion_agent_id': previous_agents[1],
+                        'companion_agent_id': companion_agent_id,
+                        'action': admin_companion_action,
+                        'by_user_id': request.state.user.id,
+                        'previous_agent_signatures_confirmed_at': (
+                            previous_confirmed_at.isoformat() if previous_confirmed_at else None
+                        ),
+                    }
+                )
             refresh_visit_snapshots(
                 db, (*previous_agents, agent_id, companion_agent_id), visit.created_at, visit_id
             )
 
-        # Si tenía PDF, regenerarlo automáticamente con los datos actualizados
+        # Si tenía PDF, se actualiza con los datos nuevos; la anterior solo se
+        # sustituye si la nueva sale bien (PLAN_VISITAS_EDITAR_ACOMPANANTE_ADMIN.md §3.2)
         if had_pdf:
             try:
-                # La del inventario o la externa (con los datos recién corregidos)
-                property_item = visit.subject
-
-                if property_item is not None:
-                    visits_dir = Path("storage/visit_sheets")
-                    visits_dir.mkdir(parents=True, exist_ok=True)
-
-                    # Eliminar PDF anterior
-                    if visit.visit_sheet_filepath:
-                        old_path = Path(visit.visit_sheet_filepath)
-                        if old_path.exists():
-                            old_path.unlink()
-                            logger.info("PDF anterior eliminado antes de regenerar: %s", visit.visit_sheet_filepath)
-
-                    # Generar nuevo PDF con datos actualizados
-                    filename = visit_sheet_filename(visit)
-                    output_path = visits_dir / filename
-
-                    generate_visit_sheet(
-                        property_item=property_item,
-                        visit=visit,
-                        agent=visit.signing_agent,
-                        companion_agent=visit.companion_agent,
-                        output_path=str(output_path)
-                    )
-
-                    visit.visit_sheet_filename = filename
-                    visit.visit_sheet_filepath = str(output_path)
-                    visit.visit_sheet_generated_at = datetime.utcnow()
-                    db.commit()
-
-                    logger.info("Ficha de visita regenerada después de edición: %s", output_path)
-
-                    response = RedirectResponse(url="/visits", status_code=302)
-                    set_flash(response, "success", "Visita actualizada y ficha PDF regenerada correctamente")
-                    return response
-
+                output_path = replace_visit_sheet(db, visit)
             except Exception:
                 logger.exception("Error regenerando PDF después de editar visita: visit_id=%s", visit_id)
                 response = RedirectResponse(url="/visits", status_code=302)
-                set_flash(response, "warning", "Visita actualizada, pero no se pudo regenerar el PDF")
+                set_flash(
+                    response, "warning",
+                    "Visita actualizada, pero no se pudo actualizar el PDF; la ficha anterior sigue disponible"
+                )
                 return response
+
+            logger.info("Ficha de visita regenerada después de edición: %s", output_path)
+            response = RedirectResponse(url="/visits", status_code=302)
+            set_flash(response, "success", "Visita actualizada y ficha PDF actualizada")
+            return response
 
         # Una visita aún sin firmar se editó desde su vista previa: se vuelve
         # a ella para seguir el flujo (aceptar términos y firmar).
@@ -1687,45 +1742,21 @@ async def generate_visit_pdf(
         set_flash(response, "error", "Visita no encontrada")
         return response
 
-    # La del inventario o la externa (mismos atributos; id None en la externa)
-    property_item = visit.subject
+    had_pdf = visit.visit_sheet_filepath is not None
 
     try:
-        visits_dir = Path("storage/visit_sheets")
-        visits_dir.mkdir(parents=True, exist_ok=True)
-
-        # Si ya existe un PDF, eliminarlo
-        if visit.visit_sheet_filepath:
-            old_path = Path(visit.visit_sheet_filepath)
-            if old_path.exists():
-                old_path.unlink()
-                logger.info("PDF anterior eliminado: %s", visit.visit_sheet_filepath)
-
-        filename = visit_sheet_filename(visit)
-        output_path = visits_dir / filename
-
-        generate_visit_sheet(
-            property_item=property_item,
-            visit=visit,
-            agent=visit.signing_agent,
-            companion_agent=visit.companion_agent,
-            output_path=str(output_path)
-        )
-
-        visit.visit_sheet_filename = filename
-        visit.visit_sheet_filepath = str(output_path)
-        visit.visit_sheet_generated_at = datetime.utcnow()
-        db.commit()
-
-        logger.info("Ficha de visita generada: %s", output_path)
-
-        response = RedirectResponse(url=redirect_url, status_code=302)
-        set_flash(response, "success", "Ficha de visita generada correctamente")
-        return response
-
+        # La anterior solo se sustituye si la nueva sale bien (§3.2 del plan)
+        output_path = replace_visit_sheet(db, visit)
     except Exception:
-        db.rollback()
         logger.exception("Error generando ficha de visita: visit_id=%s", visit_id)
         response = RedirectResponse(url=redirect_url, status_code=302)
-        set_flash(response, "error", "Ocurrió un error al generar la ficha")
+        message = "Ocurrió un error al generar la ficha"
+        if had_pdf:
+            message += "; la ficha anterior sigue disponible"
+        set_flash(response, "error", message)
         return response
+
+    logger.info("Ficha de visita generada: %s", output_path)
+    response = RedirectResponse(url=redirect_url, status_code=302)
+    set_flash(response, "success", "Ficha de visita generada correctamente")
+    return response

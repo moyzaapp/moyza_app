@@ -318,7 +318,7 @@ def test_ruta_vista_por_defecto_solo_abiertas(sqlite_db):
         assert re.search(rf'value="{value}"\s+checked', html)
     for value in ("COMPLETED", "CANCELLED"):
         assert not re.search(rf'value="{value}"\s+checked', html)
-    assert "Marca Completada o Cancelada para verlas" in html
+    assert "Marca En reserva, Completada o Cancelada para verlas" in html
     assert "Mostrando" in html and f"1–100</span> de <span class=\"font-medium text-gray-900 tabular-nums\">{N_PENDING + N_IN_PROGRESS}" in html
 
     # Sin per_page explícito no se toca la cookie

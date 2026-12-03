@@ -31,6 +31,8 @@ from app.models.property_visit import PropertyVisit
 from app.services.company_scope import visit_agent_clause
 from app.services.company_scope import visits_for_agent
 from app.services.visit_agents import VisitAgentsError
+from app.services.visit_agents import companion_change_action
+from app.services.visit_agents import companion_editable_by_admin
 from app.services.visit_agents import parse_visit_agents
 from app.services.visit_agents import resolve_visit_agents
 from app.services.visit_agents import visit_agents_locked
@@ -167,6 +169,11 @@ class TestResolveVisitAgents:
         assert resolve(form, current=agent(1), fixed=2) == (2, 3)
 
 
+def _request_as(role_name=None):
+    role = SimpleNamespace(name=role_name) if role_name else None
+    return SimpleNamespace(state=SimpleNamespace(user=SimpleNamespace(id=5, role=role)))
+
+
 class TestParseVisitAgentsLocked:
 
     @pytest.mark.parametrize("status", ["signed", "completed"])
@@ -174,12 +181,126 @@ class TestParseVisitAgentsLocked:
         visit = SimpleNamespace(visit_status=status, agent_id=1, companion_agent_id=2)
         form = {"agent_id": "3", "visit_mode": "solo"}
         assert visit_agents_locked(visit)
-        # request y db no se usan cuando está bloqueada
-        assert parse_visit_agents(form, None, None, None, visit=visit, locked=True) == (1, 2)
+        # Usuario agente: db no se usa cuando está bloqueada
+        assert parse_visit_agents(form, _request_as("agent"), None, None, visit=visit, locked=True) == (1, 2)
+
+    def test_admin_sin_visit_mode_conserva_los_agentes(self):
+        """Form del admin sin el bloque del acompañante: no se quita a nadie."""
+        visit = SimpleNamespace(visit_status="completed", agent_id=1, companion_agent_id=2)
+        assert parse_visit_agents({"agent_id": "3"}, _request_as("admin"), None, None,
+                                  visit=visit, locked=True) == (1, 2)
 
     @pytest.mark.parametrize("status", ["draft", "preview"])
     def test_borrador_editable(self, status):
         assert not visit_agents_locked(SimpleNamespace(visit_status=status))
+
+
+# ---------------------------------------------------------------------------
+# El admin corrige al acompañante de una visita firmada
+# (PLAN_VISITAS_EDITAR_ACOMPANANTE_ADMIN.md §3.1)
+# ---------------------------------------------------------------------------
+
+def signed_agent(id, has_signature=True):
+    return SimpleNamespace(id=id, name=f"Agente {id}", has_signature_file=has_signature)
+
+
+class TestCompanionEditableByAdmin:
+
+    @pytest.mark.parametrize("status,role,expected", [
+        ("signed", "admin", True),
+        ("completed", "Admin", True),
+        ("completed", "agent", False),
+        ("completed", None, False),
+        ("preview", "admin", False),
+    ])
+    def test_solo_admin_y_visita_bloqueada(self, status, role, expected):
+        visit = SimpleNamespace(visit_status=status)
+        assert companion_editable_by_admin(visit, _request_as(role).state.user) is expected
+
+    def test_alta_sin_visita(self):
+        assert companion_editable_by_admin(None, _request_as("admin").state.user) is False
+
+    @pytest.mark.parametrize("previous,new,expected", [
+        (None, 2, "added"),
+        (2, 3, "changed"),
+        (2, None, "removed"),
+        (2, 2, None),
+        (None, None, None),
+    ])
+    def test_accion(self, previous, new, expected):
+        assert companion_change_action(previous, new) == expected
+
+
+class TestResolvePrincipalLocked:
+    """Admin en visita firmada: principal fijo, acompañante nuevo con firma."""
+
+    AGENTS = {
+        1: signed_agent(1),
+        2: signed_agent(2),
+        3: signed_agent(3, has_signature=False),
+        4: signed_agent(4, has_signature=False),
+    }
+
+    def resolve(self, form, current_companion=None, fixed=1, signing=None):
+        return resolve_visit_agents(
+            form,
+            is_admin_user=True,
+            current_agent=None,
+            # El principal no se vuelve a validar: no está en la empresa
+            lookup_agent=lambda agent_id: None,
+            lookup_any_agent=self.AGENTS.get,
+            fixed_agent_id=fixed,
+            principal_locked=True,
+            require_companion_signature=True,
+            current_companion_agent_id=current_companion,
+            signing_agent_id=signing,
+        )
+
+    def test_ignora_el_principal_del_form(self):
+        form = {"agent_id": "2", "visit_mode": "acompanado", "companion_agent_id": "2"}
+        assert self.resolve(form) == (1, 2)
+
+    def test_acompanante_nuevo_sin_firma(self):
+        form = {"visit_mode": "acompanado", "companion_agent_id": "3"}
+        with pytest.raises(VisitAgentsError, match="^Agente 3 no tiene firma registrada. Regístrala desde Agentes"):
+            self.resolve(form)
+
+    def test_cambio_a_otro_sin_firma(self):
+        form = {"visit_mode": "acompanado", "companion_agent_id": "4"}
+        with pytest.raises(VisitAgentsError, match="Agente 4 no tiene firma registrada"):
+            self.resolve(form, current_companion=3)
+
+    def test_acompanante_nuevo_con_firma(self):
+        form = {"visit_mode": "acompanado", "companion_agent_id": "2"}
+        assert self.resolve(form, current_companion=3) == (1, 2)
+
+    def test_acompanante_actual_sin_firma_se_conserva(self):
+        form = {"visit_mode": "acompanado", "companion_agent_id": "3"}
+        assert self.resolve(form, current_companion=3) == (1, 3)
+
+    def test_quitar_acompanante(self):
+        assert self.resolve({"visit_mode": "solo", "companion_agent_id": "2"}, current_companion=2) == (1, None)
+
+    def test_acompanante_igual_al_principal(self):
+        form = {"visit_mode": "acompanado", "companion_agent_id": "1"}
+        with pytest.raises(VisitAgentsError, match="distinto"):
+            self.resolve(form)
+
+    def test_acompanante_igual_al_captador_que_firma(self):
+        """Visita antigua sin principal registrado: firma el captador y no puede acompañarse a sí mismo."""
+        form = {"visit_mode": "acompanado", "companion_agent_id": "2"}
+        with pytest.raises(VisitAgentsError, match="distinto"):
+            self.resolve(form, fixed=None, signing=2)
+        assert self.resolve({"visit_mode": "acompanado", "companion_agent_id": "1"}, fixed=None, signing=2) == (None, 1)
+
+    def test_sin_bloqueo_no_exige_firma(self):
+        """Visita sin firmar: como siempre, sin requisito de firma registrada."""
+        form = {"agent_id": "1", "visit_mode": "acompanado", "companion_agent_id": "3"}
+        result = resolve_visit_agents(
+            form, is_admin_user=True, current_agent=None,
+            lookup_agent=self.AGENTS.get, lookup_any_agent=self.AGENTS.get,
+        )
+        assert result == (1, 3)
 
 
 # ---------------------------------------------------------------------------

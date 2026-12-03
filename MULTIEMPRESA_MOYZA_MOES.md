@@ -1185,3 +1185,28 @@ Rollback: `docker exec moyza_backend alembic downgrade r4s5t6u7v8w9` con el cód
 ```bash
 docker exec moyza_backend python -m pytest tests/test_criteria_matches_property.py tests/test_property_match_service.py tests/test_property_matches_page.py -q
 ```
+
+## 26. Reserva de compradores (2026-12-02)
+
+PLAN_RESERVA_COMPRADORES.md. Nueva etapa «En reserva» en el modal de seguimiento (nota y perfil
+completo obligatorios, solo Venta) que pone la alerta en el estado nuevo `RESERVED`: fuera de la
+cola, de «Sin gestionar», de R1/R3, del badge y de los recordatorios; dentro del cruce con
+propiedades nuevas (§25), de la reasignación, de la baja de agentes y de los duplicados. Al cruzar,
+la alerta despierta sola como nueva del mismo agente (`PENDING`, sin leer, `assigned_at = now`,
+fuera de la cola) con el aviso «Comprador en reserva: encaja…». «Retomar» manual, «Seguir en
+reserva» y aviso «¿Sigue buscando?» a los 60 días sin cruces (job diario).
+
+1. Migración nueva `w9x0y1z2a3b4` (columnas `reserved_at` y `reserve_reminded_at` en
+   `property_alerts`) sobre `v8w9x0y1z2a3`: `docker exec moyza_backend alembic upgrade head`.
+   Mismo aviso que §24 si Captaciones (`q3c4p5t6a7b8`) ya está aplicada (hace falta `alembic merge`).
+2. Variables opcionales: `BUYER_RESERVE_REVIEW_DAYS` (60) y `BUYER_RESERVE_ENABLED` (true). Job
+   nuevo `review_reserved_alerts` (lunes a viernes a `BUYER_REMINDER_HOUR`:05, Europe/Madrid).
+3. CSS: clases `purple-*` nuevas (tarjeta, badges, banner) y `lg:grid-cols-6`: recompilar Tailwind
+   y reiniciar el backend.
+
+Rollback: `docker exec moyza_backend alembic downgrade v8w9x0y1z2a3` con el código anterior (las
+alertas en reserva vuelven a `IN_PROGRESS`, abiertas).
+
+```bash
+docker exec moyza_backend python -m pytest tests/test_alert_reserve.py tests/test_property_match_service.py tests/test_alert_assignment.py -q
+```

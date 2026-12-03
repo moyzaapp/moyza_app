@@ -46,6 +46,7 @@ en documentos (ficha de visita, PDF). En la app, el nombre en texto basta.
 | Información | `blue` | En proceso, informativo, neutro con énfasis |
 | Neutro | `gray` | Baja prioridad, sin dato, cancelado |
 | Propiedades nuevas | `violet` | Revisión de la ficha por el captador y compradores compatibles con una propiedad nueva (PLAN_REVISION_PROPIEDADES_NUEVAS.md P6). Solo para eso: no es «información» ni «aviso» |
+| En reserva | `purple` | Comprador apartado a propósito (PLAN_RESERVA_COMPRADORES.md D8): estado `RESERVED`, etapa «En reserva», tarjeta y banner. Solo para eso |
 
 Tonos por uso dentro de cada color:
 
@@ -86,6 +87,7 @@ botón suave `bg-violet-50 hover:bg-violet-100 text-violet-700`.
 | | `failed` | Fallido | red |
 | | `pending` | Pendiente | amber |
 | | `skipped` | Omitido | gray |
+| | `RESERVED` | En reserva | purple |
 | Revisión de propiedad nueva (`review`) | `pending` | Por revisar | violet |
 | | `issues` | Con observaciones | amber |
 | | `fixed` | Corregida · pendiente de OK | violet |

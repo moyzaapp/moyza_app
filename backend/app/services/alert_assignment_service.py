@@ -75,8 +75,9 @@ from app.web.dependencies.auth import is_admin
 
 logger = logging.getLogger(__name__)
 
-# Estados en los que una alerta se puede reasignar
-REASSIGNABLE_STATUSES = (AlertStatus.PENDING, AlertStatus.IN_PROGRESS)
+# Estados en los que una alerta se puede reasignar: abiertas y en reserva
+# (PLAN_RESERVA_COMPRADORES.md D7: la reserva se conserva para el nuevo agente)
+REASSIGNABLE_STATUSES = (AlertStatus.PENDING, AlertStatus.IN_PROGRESS, AlertStatus.RESERVED)
 
 # Motivo: un input corto; lo que pase de aquí se recorta
 REASON_MAX_LENGTH = 200
@@ -85,10 +86,13 @@ REASON_MAX_LENGTH = 200
 KIND_CREATED = "created"
 KIND_REASSIGNED = "reassigned"
 KIND_CEDED = "ceded"
+# Vuelta de la reserva (la escribe alert_reserve_service.wake)
+KIND_WOKEN = "woken"
 KIND_LABELS = {
     KIND_CEDED: "Cedida",
     KIND_REASSIGNED: "Reasignada",
     KIND_CREATED: "Alta",
+    KIND_WOKEN: "Vuelve de reserva",
 }
 
 # Texto del botón desactivado y del error al ceder fuera de plazo (§7-1)
@@ -213,7 +217,7 @@ def validate_reassignment(alert, agent, *, is_admin_user: bool) -> None:
     if not is_admin_user:
         raise AlertAssignmentError("Solo un administrador puede reasignar alertas")
     if alert.status not in REASSIGNABLE_STATUSES:
-        raise AlertAssignmentError("Solo se pueden reasignar alertas abiertas (pendientes o en proceso)")
+        raise AlertAssignmentError("Solo se pueden reasignar alertas abiertas (pendientes, en proceso o en reserva)")
     if agent is None:
         raise AlertAssignmentError("El agente elegido no existe, está dado de baja o no pertenece a ninguna empresa activa")
     if agent.id == alert.agent_id:
@@ -246,7 +250,8 @@ def cession_window_open(alert, now: Optional[datetime] = None, since=_FROM_SETTI
     gestionada sigue contando desde su última gestión, como antes.
     """
     now = now or datetime.utcnow()
-    if alert.status not in REASSIGNABLE_STATUSES:
+    # Solo abiertas: una reserva no se cede (PLAN_RESERVA_COMPRADORES.md D7)
+    if alert.status not in alert_view.OPEN_ALERT_STATUSES:
         return False
     clock_kwargs = {} if since is _FROM_SETTINGS else {"since": since}
     clock = buyer_attention_service.alert_clock(alert, now=now, include_stalled=True, **clock_kwargs)
@@ -276,7 +281,7 @@ def validate_cession(alert, to_agent, *, by_agent, reason, now: Optional[datetim
         raise AlertAssignmentError("Tu usuario no tiene ficha de agente asociada")
     if alert.agent_id != by_agent.id:
         raise AlertAssignmentError("Solo puedes ceder tus propios compradores")
-    if alert.status not in REASSIGNABLE_STATUSES:
+    if alert.status not in alert_view.OPEN_ALERT_STATUSES:
         raise AlertAssignmentError("Solo se pueden ceder alertas abiertas (pendientes o en proceso)")
     if not cession_window_open(alert, now=now, since=since):
         raise AlertAssignmentError(CESSION_EXPIRED_MESSAGE)
@@ -393,9 +398,12 @@ def assign(
 
     if not is_new:
         alert.previous_agent = previous_agent
-        # Para el nuevo agente es una alerta nueva (§4-9)
+        # Para el nuevo agente es una alerta nueva (§4-9). Una reserva sigue
+        # en reserva (PLAN_RESERVA_COMPRADORES.md D7): no le llena la cola
+        # y sigue cruzando con propiedades nuevas
         alert.read_at = None
-        alert.status = AlertStatus.PENDING
+        if alert.status != AlertStatus.RESERVED:
+            alert.status = AlertStatus.PENDING
         # Distintivo «Cedido»: solo si el agente actual la recibió por cesión
         if kind == KIND_CEDED:
             alert.ceded_at = now

@@ -9,6 +9,11 @@ Cierre compartido (PLAN_CIERRES_DOS_AGENTES.md): dos registros, uno por
 agente, con el mismo `pair_key` y cada uno con `shared_with_agent_id`
 apuntando al otro. Cada agente suma 1 cierre; la pantalla los pinta como una
 sola operación y se dan de alta y de baja juntos (`app.services.closing_service`).
+
+Captaciones y bajadas a mano (PLAN_CAPTACIONES_BAJADAS_MANUALES.md): la
+misma tabla guarda los tres tipos de resultado manual en `kind`
+(`ManualResultKind`: cierre, captación, bajada). Cada tipo cuenta en su
+indicador mientras esté en `performance_report_service.MANUAL_INDICATORS`.
 """
 from datetime import datetime
 
@@ -29,7 +34,7 @@ class Closing(Base):
 
     __tablename__ = "closings"
     __table_args__ = (
-        Index("ix_closings_company_agent_closed_on", "company_id", "agent_id", "closed_on"),
+        Index("ix_closings_company_kind_agent_closed_on", "company_id", "kind", "agent_id", "closed_on"),
         Index("ix_closings_pair_key", "pair_key"),
     )
 
@@ -38,6 +43,9 @@ class Closing(Base):
     company_id = Column(Integer, ForeignKey("companies.id"), nullable=False)
 
     agent_id = Column(Integer, ForeignKey("agents.id"), nullable=False)
+
+    # Tipo de resultado (`ManualResultKind`): "cierre", "captacion" o "bajada"
+    kind = Column(String, nullable=False, default="cierre", server_default="cierre")
 
     # Cierre compartido: el otro agente (su registro lleva el mismo `pair_key`)
     shared_with_agent_id = Column(

@@ -58,6 +58,7 @@ ALERT_STATUS_LABELS = {
     AlertStatus.IN_PROGRESS: "En proceso",
     AlertStatus.COMPLETED: "Completada",
     AlertStatus.CANCELLED: "Cancelada",
+    AlertStatus.RESERVED: "En reserva",
 }
 
 # Resultado de la evaluación de una alerta (`explain_alert`)
@@ -184,7 +185,7 @@ def prescreen_alert(alert, users_by_email: Optional[dict] = None) -> dict:
 
     excluded = []
     if alert.status not in pms.CANDIDATE_STATUSES:
-        excluded.append(f"Alerta cerrada ({ALERT_STATUS_LABELS.get(alert.status, alert.status)}): solo entran pendientes y en proceso")
+        excluded.append(f"Alerta cerrada ({ALERT_STATUS_LABELS.get(alert.status, alert.status)}): solo entran pendientes, en proceso y en reserva")
     if alert.buyer_id is None or alert.buyer is None:
         excluded.append("Alerta sin comprador: no puede tener perfil")
     if agent is None:
