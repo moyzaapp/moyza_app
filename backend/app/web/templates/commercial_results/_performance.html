@@ -29,8 +29,11 @@
     </a>
 
     {% if p.period_type == 'WEEKLY' %}
-    <input type="week" aria-label="Semana"
-           value="{{ p.start.strftime('%G-W%V') }}"
+    {# Semana comercial (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §A): se elige un día y se abre
+       la semana de viernes 14:00 a viernes 14:00 que lo contiene; el valor es el viernes de inicio #}
+    <input type="date" aria-label="Semana que contiene el día"
+           title="Elige un día: se abre la semana comercial (de viernes 14:00 a viernes 14:00) que lo contiene"
+           value="{{ p.start_str }}"
            onchange="navegarPeriodo(this, 'WEEKLY')"
            class="border border-gray-300 rounded-xl px-3 py-2 text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500/40 focus:border-blue-500 cursor-pointer">
     {% elif p.period_type == 'MONTHLY' %}
@@ -80,6 +83,10 @@
     <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full" style="background-color: {{ sale_color }}"></span>V = venta</span>
     <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full" style="background-color: {{ rent_color }}"></span>A = alquiler</span>
   </span>
+
+  {% if p.period_type == 'WEEKLY' %}
+  <p class="w-full text-xs text-gray-500">Semana comercial: de viernes 14:00 a viernes 14:00 (hora de Madrid). Al elegir un día se abre la semana que lo contiene.</p>
+  {% endif %}
 </div>
 
 <!-- Tarjetas por agente -->
@@ -219,15 +226,9 @@ function navegarPeriodo(input, tipo) {
   if (!input.value) return;
   let dateStr;
   if (tipo === 'WEEKLY') {
-    // valor: "2026-W34" -> lunes de esa semana ISO
-    const [yearStr, weekPart] = input.value.split('-W');
-    const year = parseInt(yearStr, 10);
-    const week = parseInt(weekPart, 10);
-    const jan4 = new Date(Date.UTC(year, 0, 4));
-    const jan4Day = jan4.getUTCDay() || 7;
-    const monday = new Date(jan4);
-    monday.setUTCDate(jan4.getUTCDate() - jan4Day + 1 + (week - 1) * 7);
-    dateStr = monday.toISOString().split('T')[0];
+    // valor: "2026-12-09" -> el servidor abre la semana comercial que empieza
+    // el viernes anterior o igual a ese día
+    dateStr = input.value;
   } else {
     // valor: "2026-08" -> primer día del mes
     dateStr = input.value + '-01';

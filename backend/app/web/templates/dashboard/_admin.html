@@ -85,7 +85,7 @@
             {% endcall %}
         {% endif %}
     </div>
-    <p class="text-xs text-gray-500">Objetivo del equipo = suma de los objetivos de los agentes. La flecha compara con {{ prev_word }}.</p>
+    <p class="text-xs text-gray-500">Objetivo del equipo = suma de los objetivos de los agentes. La flecha compara con {{ prev_word }}.{% if block.period.period_type == 'WEEKLY' %} Semana comercial: de viernes 14:00 a viernes 14:00 (hora de Madrid).{% endif %}</p>
 </section>
 {%- endmacro %}
 
@@ -238,10 +238,11 @@
 </section>
 
 {# ---------------------------------------------------------------- Tendencia #}
+{% set trend_weeks = home.trend["weeks"] | length %}
 {{ trend_chart("teamTrend", home.trend, "Tendencia del equipo",
-               "Hojas de visita por agente (barras apiladas) y contactos del equipo (línea), últimas " ~ (home.trend.labels | length) ~ " semanas",
-               kind="bars", empty_title="Aún no hay visitas ni contactos en estas semanas",
-               empty_hint="La gráfica se llenará con la actividad del equipo.") }}
+               "Últimas " ~ trend_weeks ~ " semanas comerciales (de viernes 14:00 a viernes 14:00). Con «Todos», una barra por comercial; una hoja de visita suma a cada comercial que participó.",
+               agent_select=True, empty_title="Sin datos en las últimas " ~ trend_weeks ~ " semanas",
+               empty_hint="La gráfica se llenará con la actividad de los comerciales activos.") }}
 
 {# ---------------------------------------------------------------- Ventana de compradores sin gestionar (§3.4, PLAN_VENTANA_SIN_GESTION.md; se abre al iniciar sesión)
    Solo los que no tienen ninguna gestión desde que se asignaron: los "volver a llamar" y las

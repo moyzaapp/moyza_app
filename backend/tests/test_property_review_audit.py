@@ -263,6 +263,9 @@ def test_audit_rows_antes_del_ok(ctx):
     assert row["diagnosis"][0].startswith("Sin OK todavía")
     assert "hoy 3 compradores encajarían" in row["diagnosis"][-1]
     assert [u.id for u in row["facts"]["captador_users"]] == [ctx.users["ana"].id]
+    # «Inmueble nuevo» (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §C): Bea (MOES) y los agentes
+    # reales, nunca Ana (la captadora)
+    assert row["new_notified"] >= 1 and row["new_read"] == 0
     assert data["summary"]["pending"] >= 1
     pool = data["summary"]["pool"]
     # Abiertas con comprador: 9 del escenario (sin la cerrada ni la sin comprador) + las reales
@@ -336,6 +339,9 @@ def test_audit_detail(ctx):
     assert dict(data["reason_counter"])["Precio"] >= 1
     assert len(data["match_notifications"]) == 1 and data["match_notifications"][0].user_id == ctx.users["bea"].id
     assert len(data["review_notifications"]) == 1
+    new_users = {n.user_id for n in data["new_notifications"]}
+    assert ctx.users["bea"].id in new_users and ctx.users["ana"].id not in new_users
+    assert data["new_notified"] == len(new_users)
     assert data["settings"]["max_age_days"] >= 1
     # Solo lectura: ni un cruce ni un aviso más
     before = ctx.db.query(PropertyBuyerMatch).filter(PropertyBuyerMatch.property_id == ctx.prop.id).count()
@@ -391,8 +397,11 @@ def test_rutas_admin(ctx):
     assert "PYTEST-AUD Piso" in html
     assert f"/properties/seguimiento-nuevas/{ctx.prop.id}" in html
     assert "Sin OK todavía" in html
+    assert "Avisados: " in html
 
     html = _detail(ctx, ctx.admin).body.decode()
+    assert "Avisados (inmueble nuevo)" in html and "Avisos de inmueble nuevo a los agentes" in html
+    assert "pytest.aud.bea@example.com" in html
     assert "Encajan con los datos de hoy" in html
     assert "PYTEST-AUD Comprador bea" in html
     assert "Precio: 150.000 € supera el máximo 140.000 €" in html

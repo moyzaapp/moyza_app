@@ -35,7 +35,6 @@ Reglas:
   es la media de los % de esas métricas (`completion_pct`).
 """
 from dataclasses import dataclass
-from dataclasses import field
 from datetime import datetime
 from datetime import time
 from datetime import timedelta
@@ -45,6 +44,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.core import business_week
 from app.core.config import settings
 from app.core.constants import AlertStatus
 from app.core.constants import DashboardThresholds
@@ -52,6 +52,7 @@ from app.core.constants import FollowUpActionType
 from app.core.constants import ManualResultKind
 from app.core.constants import PeriodType
 from app.core.constants import PropertyStatus
+from app.core.constants import VisitStatus
 from app.models.agent import Agent
 from app.models.agent_performance_report import AgentPerformanceReport
 from app.models.agent_performance_target import AgentPerformanceTarget
@@ -71,10 +72,10 @@ from app.services.buyer_attention_service import RULE_NO_ACTION
 from app.services.buyer_reminder_service import get_pending_buyers_by_agent
 from app.services.company_scope import CompanyIds
 from app.services.company_scope import company_match
+from app.services.company_scope import counted_visits_filter
 from app.services.company_scope import scope_active_agents
 from app.services.company_scope import visible_visit_clause
 from app.services.performance_report_service import BREAKDOWN_KEYS
-from app.services.performance_report_service import MONTH_ABBR
 from app.services.performance_report_service import Period
 from app.services.performance_report_service import PerformanceReportService
 from app.services.performance_report_service import business_kind
@@ -205,39 +206,20 @@ class Kpi:
         return min(self.pct, 100) if self.pct is not None else None
 
 
-@dataclass
-class TrendSeries:
-    key: str
-    label: str
-    data: list
-    color: str
-
-
-@dataclass
-class Trend:
-    labels: list
-    series: list = field(default_factory=list)
-    stacked: bool = False
-
-    @property
-    def is_empty(self) -> bool:
-        return all(sum(s.data) == 0 for s in self.series)
-
-    def as_json(self) -> dict:
-        return {
-            "labels": self.labels,
-            "stacked": self.stacked,
-            "series": [
-                {"key": s.key, "label": s.label, "data": s.data, "color": s.color}
-                for s in self.series
-            ],
-        }
-
-
 # Series categóricas sin significado fijo (charts.md), en orden
 CATEGORICAL = ("#2563EB", "#F59E0B", "#10B981", "#8B5CF6", "#EF4444", "#6B7280")
-TOTAL_COLOR = "#111827"
 OTHERS_COLOR = "#9CA3AF"
+
+# Gráfico de tendencia del Inicio (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §F): métricas
+# en el orden del selector y color fijo de cada una («Todo» = una línea por
+# métrica; una métrica de un solo comercial = barras de su color). Con «Todos»
+# del admin, las barras apiladas usan CATEGORICAL por comercial (top 5 + Otros).
+TREND_METRICS = ("hojas_visita", "contactos", "cierres", "captaciones_crm", "bajadas")
+TREND_COLORS = dict(zip(TREND_METRICS, CATEGORICAL))
+# Comerciales con nombre en las barras apiladas; el resto, «Otros»
+TREND_NAMED_AGENTS = 5
+# Las que salen de los resultados (registros manuales o CRM, según el interruptor)
+TREND_RESULT_INDICATORS = ("cierres", "captaciones_crm", "bajadas")
 
 
 class DashboardService:
@@ -300,7 +282,8 @@ class DashboardService:
         Por agente, de cualquier empresa (PLAN_HOJAS_VISITA_POR_AGENTE.md, D3;
         mismo criterio que `PerformanceReportService._visits_query`): sin
         filtro de empresa, así que no depende de las empresas del servicio.
-        El KPI de equipo es otro (`_company_visit_count`).
+        El KPI de equipo es otro (`_company_visit_count`). Solo las firmadas
+        (`counted_visits_filter`, PLAN_SEIS_CAMBIOS_DICIEMBRE.md §E).
         """
         counts = {}
         if not agent_ids:
@@ -310,6 +293,7 @@ class DashboardService:
                 self.db.query(column, func.count(PropertyVisit.id))
                 .filter(
                     column.in_(agent_ids),
+                    counted_visits_filter(),
                     PropertyVisit.created_at >= start,
                     PropertyVisit.created_at <= end,
                 )
@@ -522,7 +506,7 @@ class DashboardService:
             "month": self.agent_period_block(agent, month, agents=agents, now=now),
             "agenda": self.agenda(agent, now=now),
             "portfolio": self.portfolio(agent, now=now),
-            "trend": self.agent_trend(agent, week, now=now),
+            "trend": self.trend_dataset([agent], week, now=now),
             "pending_buyers": pending_buyers,
             "pending_summary": attention_summary(pending_buyers),
         }
@@ -701,7 +685,9 @@ class DashboardService:
         cutoff = (now or datetime.utcnow()) - timedelta(days=DashboardThresholds.STALE_PROPERTY_DAYS)
         recent_visit = (
             self.db.query(PropertyVisit.id)
-            .filter(PropertyVisit.property_id == Property.id, PropertyVisit.created_at >= cutoff)
+            # Un borrador no es aún una visita que cuente (§E de PLAN_SEIS_CAMBIOS_DICIEMBRE.md)
+            .filter(PropertyVisit.property_id == Property.id, counted_visits_filter(),
+                    PropertyVisit.created_at >= cutoff)
             .exists()
         )
         stale_query = (
@@ -725,31 +711,42 @@ class DashboardService:
         }
 
     # ------------------------------------------------------------------
-    # Tendencias (una consulta agrupada por semana y tabla)
+    # Tendencia (una consulta por fuente para todas las semanas y comerciales)
     # ------------------------------------------------------------------
 
     @staticmethod
     def trend_weeks(period: Period, weeks: int, now: Optional[datetime] = None) -> list:
-        """Lunes de las `weeks` semanas que terminan en la del final del período (o la actual)."""
+        """Inicios (UTC naive) de las `weeks` semanas comerciales que terminan en la
+        del final del período (o la actual). Viernes 14:00 Madrid
+        (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §A); se retrocede en hora de Madrid para
+        que el cambio de hora no desplace las 14:00."""
         anchor = min(period.end, now or datetime.utcnow())
-        last_monday = PerformanceReportService.normalize_start(PeriodType.WEEKLY, anchor)
-        return [last_monday - timedelta(weeks=weeks - 1 - i) for i in range(weeks)]
+        last_start = business_week.week_start_containing(anchor)
+        return [business_week.shift_week(last_start, -(weeks - 1 - i)) for i in range(weeks)]
 
     @staticmethod
-    def week_label(monday: datetime) -> str:
-        return f"{monday.day} {MONTH_ABBR[monday.month - 1]}"
+    def week_label(week_start: datetime) -> str:
+        """«4 dic»: viernes de inicio de la semana comercial, en Madrid."""
+        return business_week.week_short_label(week_start)
+
+    @staticmethod
+    def _trend_range(week_starts: list) -> tuple:
+        """(inicio de la primera semana, fin de la última) de una tendencia."""
+        return week_starts[0], business_week.week_end(week_starts[-1])
 
     def _weekly_contacts(self, agent_ids, start: datetime, end: datetime) -> dict:
-        """{(agent_id, lunes): contactos venta + alquiler}.
+        """{(agent_id, inicio de semana comercial): contactos venta + alquiler}.
 
         Por agente, de sus alertas de cualquier empresa (misma regla que el
         indicador, PLAN_LISTAS_AGENTES_POR_EMPRESA.md §3-2): una sola
-        consulta, así que la suma de empresas no duplica nada.
+        consulta, así que la suma de empresas no duplica nada. La semana va de
+        viernes 14:00 a viernes 14:00 Madrid y `date_trunc('week')` no sirve:
+        se traen las fechas del rango (pocas semanas, poco volumen) y se
+        agrupan aquí con `business_week.week_start_containing`.
         """
-        week = func.date_trunc("week", PropertyAlert.created_at)
         kind = business_kind(PropertyAlert.business_type)
         rows = (
-            self.db.query(PropertyAlert.agent_id, week.label("week"), func.count(PropertyAlert.id))
+            self.db.query(PropertyAlert.agent_id, PropertyAlert.created_at)
             .filter(
                 # Por agente: cuentan también las búsquedas sin propiedad y las
                 # alertas de cualquier empresa
@@ -758,46 +755,153 @@ class DashboardService:
                 PropertyAlert.created_at <= end,
                 kind != "otros",
             )
-            .group_by(PropertyAlert.agent_id, week)
         )
-        return {(agent_id, monday): total for agent_id, monday, total in rows}
+        result = {}
+        for agent_id, created_at in rows:
+            key = (agent_id, business_week.week_start_containing(created_at))
+            result[key] = result.get(key, 0) + 1
+        return result
 
     def _weekly_visits(self, agent_ids, start: datetime, end: datetime) -> dict:
-        """{(agent_id, lunes): hojas de visita} por agente participante.
+        """{(agent_id, inicio de semana comercial): hojas de visita} por agente participante.
 
         De cualquier empresa, como `_visit_counts` (PLAN_HOJAS_VISITA_POR_AGENTE.md, D3).
+        Agrupadas en Python por semana comercial, como `_weekly_contacts`.
+        Solo las firmadas (`counted_visits_filter`), por `created_at`.
         """
-        week = func.date_trunc("week", PropertyVisit.created_at)
         result = {}
         for column in (PropertyVisit.agent_id, PropertyVisit.companion_agent_id):
             rows = (
-                self.db.query(column, week.label("week"), func.count(PropertyVisit.id))
+                self.db.query(column, PropertyVisit.created_at)
                 .filter(
                     column.in_(list(agent_ids)),
+                    counted_visits_filter(),
                     PropertyVisit.created_at >= start,
                     PropertyVisit.created_at <= end,
                 )
-                .group_by(column, week)
             )
-            for agent_id, monday, total in rows:
-                result[(agent_id, monday)] = result.get((agent_id, monday), 0) + total
+            for agent_id, created_at in rows:
+                key = (agent_id, business_week.week_start_containing(created_at))
+                result[key] = result.get(key, 0) + 1
         return result
 
-    def agent_trend(self, agent: Agent, period: Period, now: Optional[datetime] = None) -> Trend:
-        mondays = self.trend_weeks(period, DashboardThresholds.AGENT_TREND_WEEKS, now=now)
-        start = mondays[0]
-        end = mondays[-1] + timedelta(days=7) - timedelta(seconds=1)
-        visits = self._weekly_visits([agent.id], start, end)
-        contacts = self._weekly_contacts([agent.id], start, end)
-        return Trend(
-            labels=[self.week_label(m) for m in mondays],
-            series=[
-                TrendSeries("hojas_visita", KPI_LABELS["hojas_visita"],
-                            [visits.get((agent.id, m), 0) for m in mondays], CATEGORICAL[0]),
-                TrendSeries("contactos", KPI_LABELS["contactos"],
-                            [contacts.get((agent.id, m), 0) for m in mondays], CATEGORICAL[1]),
+    def _weekly_results(self, agent_ids, week_starts: list) -> dict:
+        """{indicador: {(agent_id, inicio de semana comercial): n}} de cierres,
+        captaciones y bajadas, con la misma regla que los KPI.
+
+        Los indicadores de `MANUAL_INDICATORS` (interruptor, leído en cada
+        llamada) salen de `closings` por `kind` y `closed_on`, en **una sola
+        consulta** para los tres: empresa del registro dentro de las del
+        servicio (la activa en el admin; todas las del agente en la vista
+        unificada, que suma empresas) y días de Madrid del viernes de la
+        primera semana al jueves de la última (`business_week.day_bounds`). Cada
+        fecha cae en la semana de `week_start_for_date`: un viernes, en la
+        que empieza ese viernes (§A). Un indicador fuera del interruptor vuelve
+        a su cálculo automático con la consulta del contador
+        (`_scoped_indicator_query`, una por empresa del servicio).
+        """
+        from app.services.performance_report_service import MANUAL_INDICATORS
+
+        result = {indicator: {} for indicator in TREND_RESULT_INDICATORS}
+        agent_ids = list(agent_ids)
+        if not agent_ids or not week_starts:
+            return result
+
+        def add(indicator, agent_id, when):
+            if isinstance(when, datetime):
+                week = business_week.week_start_containing(when)
+            else:
+                week = business_week.week_start_for_date(when)
+            bucket = result[indicator]
+            bucket[(agent_id, week)] = bucket.get((agent_id, week), 0) + 1
+
+        by_kind = {
+            MANUAL_INDICATORS[indicator]: indicator
+            for indicator in TREND_RESULT_INDICATORS if indicator in MANUAL_INDICATORS
+        }
+        if by_kind:
+            first_day = business_week.day_bounds(*business_week.week_bounds(week_starts[0]))[0]
+            last_day = business_week.day_bounds(*business_week.week_bounds(week_starts[-1]))[1]
+            rows = (
+                self.db.query(Closing.agent_id, Closing.kind, Closing.closed_on)
+                .filter(
+                    Closing.kind.in_(list(by_kind)),
+                    Closing.agent_id.in_(agent_ids),
+                    company_match(Closing.company_id, self._company_scope()),
+                    Closing.closed_on >= first_day,
+                    Closing.closed_on <= last_day,
+                )
+            )
+            for agent_id, kind, closed_on in rows:
+                add(by_kind[kind], agent_id, closed_on)
+
+        start, end = self._trend_range(week_starts)
+        for indicator in TREND_RESULT_INDICATORS:
+            if indicator in MANUAL_INDICATORS:
+                continue
+            for svc in (self._per_company() if self.is_multi else [self]):
+                spec = svc.perf._indicator_spec(indicator)
+                agent_col, date_col = spec[0], spec[1]
+                query = svc.perf._scoped_indicator_query(
+                    spec, self.db.query(agent_col, date_col), agent_ids, start, end,
+                )
+                for agent_id, when in query:
+                    add(indicator, agent_id, when)
+        return result
+
+    def trend_dataset(self, agents, period: Period, now: Optional[datetime] = None) -> dict:
+        """Datos del gráfico de tendencia del Inicio (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §F).
+
+        Las `TREND_WEEKS` semanas comerciales hasta la del período (la
+        actual), las cinco métricas de `TREND_METRICS` y una serie por
+        comercial de `agents` (el equipo activo en el admin; solo él en el
+        agente). El JS cambia de métrica y de comercial sin pedir nada más.
+
+        Mismas reglas que los KPI en vivo: hojas de visita firmadas en las que
+        participó (cualquier empresa), contactos de sus alertas de cualquier
+        empresa (venta y alquiler) y cierres, captaciones y bajadas de la
+        empresa del servicio (`_weekly_results`). Una consulta por fuente para
+        todas las semanas y todos los comerciales.
+
+        `series[métrica][agent_id]` y `totals[métrica]` (suma de los comerciales,
+        semana a semana) son listas de `len(weeks)` enteros.
+        """
+        weeks = self.trend_weeks(period, DashboardThresholds.TREND_WEEKS, now=now)
+        start, end = self._trend_range(weeks)
+        agent_ids = [a.id for a in agents]
+
+        counts = {}
+        if agent_ids:
+            counts["hojas_visita"] = self._weekly_visits(agent_ids, start, end)
+            counts["contactos"] = self._weekly_contacts(agent_ids, start, end)
+            counts.update(self._weekly_results(agent_ids, weeks))
+
+        series = {
+            metric: {
+                agent_id: [counts.get(metric, {}).get((agent_id, week), 0) for week in weeks]
+                for agent_id in agent_ids
+            }
+            for metric in TREND_METRICS
+        }
+        totals = {
+            metric: [sum(values[i] for values in series[metric].values()) for i in range(len(weeks))]
+            for metric in TREND_METRICS
+        }
+        return {
+            "weeks": [self.week_label(week) for week in weeks],
+            "week_ranges": [business_week.week_label(week) for week in weeks],
+            "metrics": [
+                {"key": metric, "label": KPI_LABELS[metric], "color": TREND_COLORS[metric]}
+                for metric in TREND_METRICS
             ],
-        )
+            "agents": [{"id": a.id, "name": a.name} for a in agents],
+            "series": series,
+            "totals": totals,
+            "palette": list(CATEGORICAL[:TREND_NAMED_AGENTS]),
+            "others_color": OTHERS_COLOR,
+            "named_agents": TREND_NAMED_AGENTS,
+            "is_empty": not any(any(values) for values in totals.values()),
+        }
 
     # ------------------------------------------------------------------
     # Inicio del admin
@@ -875,7 +979,7 @@ class DashboardService:
                 missing_targets=[(week, week_block["missing_targets"]), (month, month_block["missing_targets"])],
             ),
             "feed": self.activity_feed(now),
-            "trend": self.team_trend(agents, week, now=now),
+            "trend": self.trend_dataset(agents, week, now=now),
             # Propiedades nuevas que el captador pidió corregir: ventana al entrar
             # y bloque propio (PLAN_REVISION_PROPIEDADES_NUEVAS.md §4.4-5)
             "review_issues": self.review_issues_for_admin(),
@@ -910,11 +1014,13 @@ class DashboardService:
         (PLAN_VISITAS_OTRA_EMPRESA.md §2). Es el KPI de equipo: a diferencia
         de las hojas de visita por agente (`_visit_counts`, de cualquier
         empresa), sigue siendo de la empresa (PLAN_HOJAS_VISITA_POR_AGENTE.md, D3).
+        Solo las firmadas (`counted_visits_filter`, PLAN_SEIS_CAMBIOS_DICIEMBRE.md §E).
         """
         return (
             self.db.query(func.count(PropertyVisit.id))
             .filter(
                 PropertyVisit.company_id == self.company_id,
+                counted_visits_filter(),
                 PropertyVisit.created_at >= start,
                 PropertyVisit.created_at <= end,
             )
@@ -1377,7 +1483,10 @@ class DashboardService:
                 joinedload(PropertyVisit.agent),
                 joinedload(PropertyVisit.companion_agent),
             )
-            .filter(visible_visit_clause(self.company_id), PropertyVisit.created_at >= since)
+            # Sin borradores: una hoja sin firmar no avisa a nadie (§E de
+            # PLAN_SEIS_CAMBIOS_DICIEMBRE.md); sale al firmarse, con su fecha
+            .filter(visible_visit_clause(self.company_id), counted_visits_filter(),
+                    PropertyVisit.created_at >= since)
             .order_by(PropertyVisit.created_at.desc())
             .limit(limit)
             .all()
@@ -1413,7 +1522,7 @@ class DashboardService:
             )
             .filter(
                 visible_visit_clause(self.company_id),
-                PropertyVisit.visit_status == "completed",
+                PropertyVisit.visit_status == VisitStatus.COMPLETED,
                 PropertyVisit.signature_captured_at.isnot(None),
                 PropertyVisit.signature_captured_at >= since,
             )
@@ -1518,43 +1627,6 @@ class DashboardService:
 
         events.sort(key=lambda e: e["when"], reverse=True)
         return events[:limit]
-
-    # -- Tendencia del equipo ----------------------------------------------
-
-    def team_trend(self, agents, period: Period, now: Optional[datetime] = None) -> Trend:
-        """Barras apiladas por agente (hojas de visita) y línea del total de contactos.
-
-        Máximo 5 agentes con nombre (los de más visitas); el resto, "Otros".
-        """
-        mondays = self.trend_weeks(period, DashboardThresholds.TEAM_TREND_WEEKS, now=now)
-        start = mondays[0]
-        end = mondays[-1] + timedelta(days=7) - timedelta(seconds=1)
-        agent_ids = [a.id for a in agents]
-        labels = [self.week_label(m) for m in mondays]
-        if not agent_ids:
-            return Trend(labels=labels, stacked=True)
-
-        visits = self._weekly_visits(agent_ids, start, end)
-        contacts = self._weekly_contacts(agent_ids, start, end)
-
-        totals = {a.id: sum(visits.get((a.id, m), 0) for m in mondays) for a in agents}
-        ranked = sorted((a for a in agents if totals[a.id]), key=lambda a: -totals[a.id])
-        named, rest = ranked[:5], ranked[5:]
-
-        series = [
-            TrendSeries(f"agent_{a.id}", a.name, [visits.get((a.id, m), 0) for m in mondays], CATEGORICAL[i])
-            for i, a in enumerate(named)
-        ]
-        if rest:
-            series.append(TrendSeries(
-                "others", "Otros",
-                [sum(visits.get((a.id, m), 0) for a in rest) for m in mondays], OTHERS_COLOR,
-            ))
-        series.append(TrendSeries(
-            "total", "Contactos del equipo",
-            [sum(contacts.get((agent_id, m), 0) for agent_id in agent_ids) for m in mondays], TOTAL_COLOR,
-        ))
-        return Trend(labels=labels, series=series, stacked=True)
 
 
 def _eur(value) -> str:

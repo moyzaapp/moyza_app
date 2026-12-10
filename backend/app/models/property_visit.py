@@ -16,6 +16,7 @@ from sqlalchemy import text
 from sqlalchemy.dialects.postgresql import JSON
 from sqlalchemy.orm import relationship
 
+from app.core.constants import VisitStatus
 from app.core.numbers import format_es_decimal, parse_es_decimal
 from app.db.base import Base
 
@@ -293,11 +294,10 @@ class PropertyVisit(Base):
         nullable=True
     )
 
-    # Estado del proceso de visita
-    # Estados: 'draft', 'preview', 'signed', 'completed'
+    # Estado del proceso de visita: `VisitStatus` (draft, preview, signed, completed)
     visit_status = Column(
         String,
-        default='completed',
+        default=VisitStatus.COMPLETED,
         nullable=False
     )
 
@@ -485,6 +485,11 @@ class PropertyVisit(Base):
         if self.agent is not None:
             return self.agent
         return self.property.agent if self.property is not None else None
+
+    @builtins.property
+    def is_unsigned(self) -> bool:
+        """Borrador: el cliente aún no ha firmado (`draft` o `preview`)."""
+        return VisitStatus.is_unsigned(self.visit_status)
 
     @builtins.property
     def participating_agent_ids(self):

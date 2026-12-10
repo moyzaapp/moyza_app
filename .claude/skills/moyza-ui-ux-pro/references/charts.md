@@ -45,6 +45,15 @@ Series categóricas sin significado fijo (por agente, por portal): usar en orden
 `#2563EB`, `#F59E0B`, `#10B981`, `#8B5CF6`, `#EF4444`, `#6B7280`. Máximo 6; a partir de
 ahí, agrupar en "Otros".
 
+Gráfico de tendencia del Inicio (`DashboardService.trend_dataset`, macro
+`dashboard/components/trend_chart.html`): una métrica con «Todos» = barras apiladas con
+los cinco primeros colores por comercial (por puesto en esa métrica) + «Otros» en
+`#9CA3AF`; un solo comercial = barras del color de la métrica; «Todo» = una línea por
+métrica con color fijo (`TREND_COLORS`: hojas de visita `#2563EB`, contactos `#F59E0B`,
+cierres `#10B981`, captaciones `#8B5CF6`, bajadas `#EF4444`). Los datos de todas las
+selecciones van en `data-trend` (`| tojson | forceescape`) y el JS cambia de serie con
+`chart.update()`.
+
 Colores de apoyo: texto `#374151`, texto secundario `#6B7280`, rejilla `#F3F4F6`,
 fondo del tooltip `#111827`.
 

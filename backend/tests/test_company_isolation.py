@@ -106,6 +106,28 @@ def moes(admin_token):
     return Client(admin_token, "MOES")
 
 
+def _delete_property_notices(db, tag):
+    """Revisiones y avisos de las propiedades del test (`{tag}…`).
+
+    Desde PLAN_SEIS_CAMBIOS_DICIEMBRE.md §C, crear una propiedad por el
+    servidor real registra su revisión y avisa «Inmueble nuevo» a todos los
+    agentes; sin esto quedaban sin leer en la base local tras cada pasada.
+    Borra también cualquier aviso cuyo título lleve el tag.
+    """
+    from sqlalchemy import or_
+
+    from app.models.notification import Notification
+    from app.models.property import Property
+    from app.models.property_review import PropertyReview
+
+    prop_ids = [row.id for row in db.query(Property.id).filter(Property.title.like(f"{tag}%"))]
+    clauses = [Notification.title.like(f"%{tag}%")]
+    if prop_ids:
+        clauses.append((Notification.entity_type == "property") & Notification.entity_id.in_(prop_ids))
+        db.query(PropertyReview).filter(PropertyReview.property_id.in_(prop_ids)).delete(synchronize_session=False)
+    db.query(Notification).filter(or_(*clauses)).delete(synchronize_session=False)
+
+
 @pytest.fixture(scope="module")
 def moes_data(db, moes):
     """Agente, cliente, propiedad y comprador creados en MOES; se borran al final."""
@@ -134,6 +156,7 @@ def moes_data(db, moes):
     yield data
 
     db.expire_all()
+    _delete_property_notices(db, tag)
     db.query(Property).filter(Property.title.like(f"{tag}%")).delete(synchronize_session=False)
     db.query(Buyer).filter(Buyer.name.like(f"{tag}%")).delete(synchronize_session=False)
     db.query(Agent).filter(Agent.email.like("pytest.%@example.com")).delete(synchronize_session=False)

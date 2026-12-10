@@ -90,7 +90,7 @@
         {{ results_block(home.week, "Esta semana", "esta semana", "weekResultsTitle") }}
         {{ results_block(home.month, "Este mes", "este mes", "monthResultsTitle") }}
     </div>
-    <p class="text-xs text-gray-500">Anillo y % en las métricas con objetivo (semana: captaciones y bajadas; mes: también cierres). La flecha compara con la semana o el mes anterior.</p>
+    <p class="text-xs text-gray-500">Anillo y % en las métricas con objetivo (semana: captaciones y bajadas; mes: también cierres). La flecha compara con la semana o el mes anterior. La semana comercial va de viernes 14:00 a viernes 14:00 (hora de Madrid).</p>
 </section>
 
 {# ---------------------------------------------------------------- Novedades y hoy #}
@@ -99,7 +99,8 @@
     {% if home.show_news %}
     <div class="space-y-6">
 
-    {# Avisos de propiedades nuevas (revisión y compradores compatibles, violet) en su propio
+    {# Avisos de propiedades nuevas (revisión, compradores compatibles e inmueble nuevo de
+       cualquier empresa, PLAN_SEIS_CAMBIOS_DICIEMBRE.md §C; violet) en su propio
        cuadro, separados del resto de novedades para que se vean de un vistazo. Solo si hay alguno. #}
     {% if home.property_news %}
     <section class="bg-white rounded-2xl border border-violet-200 overflow-hidden" aria-labelledby="propertyNewsTitle">
@@ -113,7 +114,7 @@
             </div>
             <a href="/notifications" class="shrink-0 text-sm font-medium text-blue-600 hover:text-blue-700 hover:underline underline-offset-2">Ver todas</a>
         </header>
-        <p class="px-4 sm:px-6 pt-3 text-xs text-gray-500">Fichas que te toca revisar y compradores tuyos que encajan con una propiedad nueva.</p>
+        <p class="px-4 sm:px-6 pt-3 text-xs text-gray-500">Inmuebles que acaban de entrar, fichas que te toca revisar y compradores tuyos que encajan con una propiedad nueva.</p>
         <ul class="divide-y divide-gray-100">
             {% for n in home.property_news %}{{ notification_item(n, n.when) }}{% endfor %}
         </ul>
@@ -202,9 +203,10 @@
 </div>
 
 {# ---------------------------------------------------------------- Tendencia #}
+{% set trend_weeks = home.trend["weeks"] | length %}
 {{ trend_chart("agentTrend", home.trend, "Mi tendencia",
-               "Hojas de visita y contactos por semana, últimas " ~ (home.trend.labels | length) ~ " semanas",
-               kind="lines", empty_title="Aún no hay visitas ni contactos en estas semanas",
+               "Tus resultados por semana comercial (de viernes 14:00 a viernes 14:00), últimas " ~ trend_weeks ~ " semanas",
+               empty_title="Sin datos en las últimas " ~ trend_weeks ~ " semanas",
                empty_hint="Registra tus visitas y compradores para ver aquí tu evolución.") }}
 
 {# ---------------------------------------------------------------- Cartera y observaciones #}

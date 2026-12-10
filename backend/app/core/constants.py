@@ -190,6 +190,72 @@ class PropertyReviewStatus:
         return cls.TONES.get(value, "gray")
 
 
+class VisitStatus:
+    """Estado de una hoja de visita (`property_visits.visit_status`).
+
+    Flujo legal: ``draft`` (alta) → ``preview`` (el cliente ve el documento)
+    → ``signed`` (firma del cliente) → ``completed`` (PDF generado y enviado).
+    El alta antigua sin ficha pasa directa a ``completed``.
+
+    PLAN_SEIS_CAMBIOS_DICIEMBRE.md §E:
+    - ``UNSIGNED``: borradores (badge «Borrador», filtro, KPI). Se editan, con
+      los agentes, hasta la firma.
+    - ``COUNTED``: las únicas que cuentan en contadores, objetivos,
+      tendencias, Resultados comerciales y snapshots (`counted_visits_filter`).
+    - ``LOCKED`` (= ``COUNTED``): agentes fijados (`visit_agents_locked`).
+    """
+    DRAFT = "draft"
+    PREVIEW = "preview"
+    SIGNED = "signed"
+    COMPLETED = "completed"
+
+    UNSIGNED = (DRAFT, PREVIEW)
+    COUNTED = (SIGNED, COMPLETED)
+    LOCKED = COUNTED
+
+    LABELS = {
+        DRAFT: "Borrador",
+        PREVIEW: "Vista previa",
+        SIGNED: "Firmada",
+        COMPLETED: "Completada",
+    }
+
+    # Badge del listado: los dos estados sin firmar son «Borrador» (ámbar)
+    DRAFT_BADGE_LABEL = "Borrador"
+    DRAFT_BADGE_TONE = "amber"
+
+    # Filtro «Estado» del listado de visitas (`?estado=`)
+    FILTER_ALL = "todas"
+    FILTER_DRAFT = "borrador"
+    FILTER_SIGNED = "firmada"
+    FILTER_CHOICES = (
+        (FILTER_ALL, "Todas"),
+        (FILTER_DRAFT, "Borradores"),
+        (FILTER_SIGNED, "Firmadas"),
+    )
+
+    @classmethod
+    def values(cls):
+        return {cls.DRAFT, cls.PREVIEW, cls.SIGNED, cls.COMPLETED}
+
+    @classmethod
+    def label(cls, value: str) -> str:
+        return cls.LABELS.get(value, value or "")
+
+    @classmethod
+    def is_unsigned(cls, value: str) -> bool:
+        return value in cls.UNSIGNED
+
+    @classmethod
+    def is_counted(cls, value: str) -> bool:
+        return value in cls.COUNTED
+
+    @classmethod
+    def normalize_filter(cls, value: str | None) -> str:
+        """`estado` de la URL: uno de los tres valores; cualquier otro, «todas»."""
+        return value if value in (cls.FILTER_DRAFT, cls.FILTER_SIGNED) else cls.FILTER_ALL
+
+
 class BusinessType:
     """Operación de una propiedad o de lo que busca un comprador.
 
@@ -285,6 +351,59 @@ class GaragePreference:
     @classmethod
     def choices(cls) -> tuple[tuple[str, str], ...]:
         return ((cls.ANY, "Indiferente"), (cls.YES, "Con garaje"))
+
+
+class ContractType:
+    """Contrato de trabajo del comprador y del otro comprador
+    (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §B; `buyer_finances.contract` y
+    `co_buyer_contract`). Dato económico de la persona: no entra en el cruce."""
+    INDEFINIDO = "indefinido"
+    TEMPORAL = "temporal"
+    EN_PARO = "en_paro"
+
+    @classmethod
+    def choices(cls) -> tuple[tuple[str, str], ...]:
+        return ((cls.INDEFINIDO, "Indefinido"), (cls.TEMPORAL, "Temporal"), (cls.EN_PARO, "En paro"))
+
+    @classmethod
+    def labels(cls) -> dict:
+        return dict(cls.choices())
+
+    @classmethod
+    def is_valid(cls, value) -> bool:
+        return value in cls.labels()
+
+
+class FinancingStatus:
+    """Estado de la financiación del comprador (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §B;
+    `buyer_finances.financing`). No entra en el cruce."""
+    EN_ESTUDIO = "en_estudio"
+    NO_HA_COMENZADO = "no_ha_comenzado"
+
+    @classmethod
+    def choices(cls) -> tuple[tuple[str, str], ...]:
+        return ((cls.EN_ESTUDIO, "En estudio"), (cls.NO_HA_COMENZADO, "No ha comenzado"))
+
+    @classmethod
+    def labels(cls) -> dict:
+        return dict(cls.choices())
+
+    @classmethod
+    def is_valid(cls, value) -> bool:
+        return value in cls.labels()
+
+
+class LoansPreference:
+    """Select «Préstamos» de la situación económica: sin indicar / no tiene / sí
+    tiene. En la base de datos `buyer_finances.has_loans` es NULL / False / True
+    (`buyer_finance_service` traduce)."""
+    ANY = ""
+    NO = "no"
+    YES = "yes"
+
+    @classmethod
+    def choices(cls) -> tuple[tuple[str, str], ...]:
+        return ((cls.ANY, "Sin indicar"), (cls.NO, "No tiene"), (cls.YES, "Sí tiene"))
 
 
 class ExternalPropertySource:
@@ -748,9 +867,9 @@ class DashboardThresholds:
     # Admin: fichas de visita con WhatsApp en ERROR en las últimas N horas
     WHATSAPP_ERROR_HOURS = 48
 
-    # Semanas de las gráficas de tendencia
-    AGENT_TREND_WEEKS = 8
-    TEAM_TREND_WEEKS = 12
+    # Semanas comerciales del gráfico de tendencia del Inicio (admin y agente;
+    # PLAN_SEIS_CAMBIOS_DICIEMBRE.md §F)
+    TREND_WEEKS = 12
 
     # Elementos por bloque
     AGENDA_LIMIT = 8

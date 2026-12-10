@@ -83,9 +83,12 @@ def db():
 
     def cleanup():
         # db.delete por ORM, como /buyers/{id}/delete: arrastra sus criterios
+        from app.models.notification import Notification
         session.rollback()
         for buyer in session.query(Buyer).filter(Buyer.name.like(f"{TAG}%")).all():
             session.delete(buyer)
+        # Avisos «Te han asignado un comprador: PYTEST-…» que deja el alta por el servidor
+        session.query(Notification).filter(Notification.title.like(f"%{TAG}%")).delete(synchronize_session=False)
         session.commit()
 
     session = SessionLocal()

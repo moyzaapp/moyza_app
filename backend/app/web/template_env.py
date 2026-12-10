@@ -8,7 +8,8 @@ from fastapi.templating import Jinja2Templates
 from app.core import geo
 from app.core.address import street_only
 from app.core.config import settings
-from app.core.constants import AlertOrigin, BusinessType, ElevatorPreference, GaragePreference, PhoneCountryCodes
+from app.core.constants import (AlertOrigin, BusinessType, ContractType, ElevatorPreference, FinancingStatus,
+                                GaragePreference, LoansPreference, PhoneCountryCodes, VisitStatus)
 from app.core.phone import phone_display, split_phone, tel_href, whatsapp_url
 from app.services.property_link import property_public_url
 
@@ -145,6 +146,23 @@ templates.env.globals["AlertOrigin"] = AlertOrigin
 # Select "Ascensor" del perfil del comprador (PLAN_PERFIL_ZONAS.md, fase C)
 templates.env.globals["ElevatorPreference"] = ElevatorPreference
 templates.env.globals["GaragePreference"] = GaragePreference
+# Selects de la situación económica del comprador (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §B)
+templates.env.globals["ContractType"] = ContractType
+templates.env.globals["FinancingStatus"] = FinancingStatus
+templates.env.globals["LoansPreference"] = LoansPreference
+# Estados de la hoja de visita: borrador, firmada… (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §E)
+templates.env.globals["VisitStatus"] = VisitStatus
+
+
+def finance_summary(finance) -> list:
+    """{{ buyer.finance | finance_summary }} -> [(etiqueta, valor)] solo con datos.
+
+    Import diferido: buyer_finance_service importa `eur` de este módulo."""
+    from app.services.buyer_finance_service import summary
+    return summary(finance)
+
+
+templates.env.filters["finance_summary"] = finance_summary
 # Provincia según el código postal (PLAN_PERFIL_UBICACION.md): tabla para la
 # ayuda "Provincia (según CP)" del formulario de propiedad
 templates.env.globals["geo_cp"] = {"provincias": geo.PROVINCIAS_POR_CP, "spain_aliases": geo.SPAIN_ALIASES,

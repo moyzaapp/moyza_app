@@ -110,7 +110,7 @@ def no_side_effects(monkeypatch):
     import app.services.visit_audit_service as audit
     import app.web.routes.visits as visits_routes
     monkeypatch.setattr(audit, "log_visit_event", lambda **k: None)
-    monkeypatch.setattr(visits_routes, "notify_visit_created", lambda *a, **k: [])
+    monkeypatch.setattr(visits_routes, "notify_visit_signed_once", lambda *a, **k: [])
 
 
 def _html(response):

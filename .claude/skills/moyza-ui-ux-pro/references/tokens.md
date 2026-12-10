@@ -45,7 +45,7 @@ en documentos (ficha de visita, PDF). En la app, el nombre en texto basta.
 | Peligro | `red` | Error, prioridad alta, vendida/no disponible, acción destructiva |
 | Información | `blue` | En proceso, informativo, neutro con énfasis |
 | Neutro | `gray` | Baja prioridad, sin dato, cancelado |
-| Propiedades nuevas | `violet` | Revisión de la ficha por el captador y compradores compatibles con una propiedad nueva (PLAN_REVISION_PROPIEDADES_NUEVAS.md P6). Solo para eso: no es «información» ni «aviso» |
+| Propiedades nuevas | `violet` | Revisión de la ficha por el captador, compradores compatibles con una propiedad nueva (PLAN_REVISION_PROPIEDADES_NUEVAS.md P6) e inmueble nuevo (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §C). Solo para eso: no es «información» ni «aviso» |
 | En reserva | `purple` | Comprador apartado a propósito (PLAN_RESERVA_COMPRADORES.md D8): estado `RESERVED`, etapa «En reserva», tarjeta y banner. Solo para eso |
 
 Tonos por uso dentro de cada color:
@@ -63,6 +63,18 @@ badge `bg-violet-100 text-violet-800` (punto `bg-violet-500`), banner / caja
 icono de KPI y de aviso `bg-violet-100 text-violet-600`, valor de KPI `text-violet-600`,
 tarjeta-filtro activa `border-violet-500 ring-2 ring-violet-100` (reposo `hover:border-violet-300`),
 botón suave `bg-violet-50 hover:bg-violet-100 text-violet-700`.
+
+**Violeta de fondo en una fila = ficha por revisar** (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §D).
+En las listas de notificaciones (Inicio, `/notifications`, campana) los avisos que
+exigen revisar la ficha (`property_review_pending`, `property_review_fixed`;
+`serialize` → `emphasis == "review"`) llevan `bg-violet-50 hover:bg-violet-100` y
+borde izquierdo `border-l-4 border-violet-400` (padding izquierdo 4 px menor:
+`pl-3 sm:pl-5`), leídos o no; sin leer, punto `bg-violet-600` en vez del azul. Chip
+tras el título (`serialize` → `label`): «Revisar ficha» `violet`; «Compradores» e
+«Inmueble nuevo» `gray` (el icono violeta ya dice que son de propiedades nuevas y
+así el chip violeta solo marca lo que hay que hacer). El resto de avisos de
+propiedades sigue sin fondo propio (azul suave sin leer, como todos). No uses el
+fondo violeta en filas para otra cosa.
 
 ## Mapa de estados (único, úsalo tal cual)
 

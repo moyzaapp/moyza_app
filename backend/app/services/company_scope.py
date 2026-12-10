@@ -38,6 +38,7 @@ from sqlalchemy import and_
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from app.core.constants import VisitStatus
 from app.models.agent import Agent
 from app.models.buyer import Buyer
 from app.models.client import Client
@@ -158,6 +159,17 @@ def visit_agent_clause(agent_id: int):
 def visits_for_agent(query, agent_id: int):
     """Filtra una consulta de visitas a aquellas en las que participó el agente."""
     return query.filter(visit_agent_clause(agent_id))
+
+
+def counted_visits_filter():
+    """Cláusula: hojas de visita que cuentan en las métricas (firmadas).
+
+    PLAN_SEIS_CAMBIOS_DICIEMBRE.md §E, decisión 4: solo `signed` y
+    `completed` (`VisitStatus.COUNTED`) cuentan en contadores, objetivos,
+    tendencias, Resultados comerciales y snapshots; los borradores
+    (`draft`, `preview`) no. La fecha sigue siendo `created_at`.
+    """
+    return PropertyVisit.visit_status.in_(VisitStatus.COUNTED)
 
 
 def property_in_company_clause(company_id: CompanyIds):

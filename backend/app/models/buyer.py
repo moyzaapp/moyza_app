@@ -46,3 +46,13 @@ class Buyer(Base):
         uselist=False,  # one-to-one
         cascade="all, delete-orphan"
     )
+
+    # Situación económica (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §B): 1:1, opcional;
+    # no entra en el cruce de propiedades
+    finance = relationship(
+        "BuyerFinance",
+        back_populates="buyer",
+        uselist=False,
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )

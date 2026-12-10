@@ -150,6 +150,58 @@ def test_recent_y_unread_por_tipo(ctx):
     assert ns.unread_count(ctx.db, ctx.laura.id, ctx.moyza.id) == 3
 
 
+@pytest.mark.parametrize("kind, emphasis, label", [
+    (NotificationKind.PROPERTY_REVIEW_PENDING, "review", "Revisar ficha"),
+    (NotificationKind.PROPERTY_REVIEW_FIXED, "review", "Revisar ficha"),
+    (NotificationKind.PROPERTY_MATCH, None, "Compradores"),
+    (NotificationKind.PROPERTY_NEW, None, "Inmueble nuevo"),
+    (NotificationKind.VISIT_ON_MY_PROPERTY, None, None),
+    (NotificationKind.ADMIN_NOTE_ADDED, None, None),
+    (NotificationKind.BUYER_NO_ACTION, None, None),
+    ("tipo_desconocido", None, None),
+])
+def test_serialize_resalta_la_revision_y_pone_chip_en_propiedades(kind, emphasis, label):
+    """PLAN_SEIS_CAMBIOS_DICIEMBRE.md §D: `emphasis` solo en la revisión de ficha
+    y `label` (chip) solo en los avisos de propiedades."""
+    notification = Notification(id=1, kind=kind, title="PYTEST", created_at=NOW)
+    data = ns.serialize(notification)
+    assert (data["emphasis"], data["label"]) == (emphasis, label)
+    # Los campos de siempre no cambian
+    assert data["url"] == "/notifications/1/open" and data["read"] is False
+
+
+def test_labels_solo_para_los_tipos_de_propiedades():
+    assert set(NotificationKind.LABELS) == set(NotificationKind.PROPERTY_KINDS)
+    assert set(NotificationKind.REVIEW_KINDS) <= set(NotificationKind.PROPERTY_KINDS)
+
+
+def test_recent_prioriza_la_revision_sin_leer(ctx):
+    """Cuadro «Propiedades nuevas»: la revisión sin leer va delante de los
+    «Inmueble nuevo» sin leer más recientes; las leídas siguen por fecha y sin
+    `priority_kinds` el orden no cambia."""
+    props = NotificationKind.PROPERTY_KINDS
+    [review] = _notify(ctx, [ctx.laura], entity=("property_review", 1), now=NOW - timedelta(hours=5),
+                       kind=NotificationKind.PROPERTY_REVIEW_PENDING)
+    news = [_notify(ctx, [ctx.laura], entity=("property", i), now=NOW - timedelta(hours=4 - i),
+                    kind=NotificationKind.PROPERTY_NEW)[0] for i in range(3)]
+    [old_read_review] = _notify(ctx, [ctx.laura], entity=("property_review", 2), now=NOW - timedelta(hours=9),
+                                kind=NotificationKind.PROPERTY_REVIEW_FIXED)
+    [read_match] = _notify(ctx, [ctx.laura], entity=("property_match", 1), now=NOW - timedelta(hours=8),
+                           kind=NotificationKind.PROPERTY_MATCH)
+    ns.mark_read(ctx.db, ctx.laura.id, ctx.moyza.id, ids=[old_read_review.id, read_match.id], now=NOW)
+
+    def ids(**kwargs):
+        return [n.id for n in ns.recent(ctx.db, ctx.laura.id, ctx.moyza.id, kinds=props, **kwargs)]
+
+    newest_first = [n.id for n in reversed(news)]
+    assert ids(priority_kinds=NotificationKind.REVIEW_KINDS) == (
+        [review.id] + newest_first + [read_match.id, old_read_review.id])
+    # Con un límite corto la revisión no se queda fuera
+    assert ids(priority_kinds=NotificationKind.REVIEW_KINDS, limit=2) == [review.id, newest_first[0]]
+    # Sin prioridad: no leídas primero y por fecha (como «Novedades» y la campana)
+    assert ids() == newest_first + [review.id, read_match.id, old_read_review.id]
+
+
 def test_limpieza_de_leidas_a_90_dias(ctx):
     [old] = _notify(ctx, [ctx.laura], entity=("visit", 1))
     [recent_read] = _notify(ctx, [ctx.laura], entity=("visit", 2))
@@ -199,7 +251,7 @@ def _visit(ctx, prop, agent, companion=None):
 def test_visita_de_otro_agente_avisa_al_captador(ctx):
     prop = _prop(ctx, ctx.moyza, ctx.laura_agent)
     visit = _visit(ctx, prop, ctx.carlos_agent)
-    created = ns.notify_visit_created(ctx.db, visit, actor=ctx.carlos)
+    created = ns.notify_visit_signed(ctx.db, visit, actor=ctx.carlos)
     assert [(n.user_id, n.kind) for n in created] == [(ctx.laura.id, NotificationKind.VISIT_ON_MY_PROPERTY)]
     assert created[0].title == "PYTEST-NOTIF CARLOS visitó tu inmueble"
     assert created[0].company_id == ctx.moyza.id
@@ -209,14 +261,14 @@ def test_visita_con_acompanante_y_captador_presente(ctx):
     prop = _prop(ctx, ctx.moyza, ctx.laura_agent)
     # Carlos visita con Laura (la captadora) de acompañante: solo "acompañante"
     visit = _visit(ctx, prop, ctx.carlos_agent, companion=ctx.laura_agent)
-    created = ns.notify_visit_created(ctx.db, visit, actor=ctx.carlos)
+    created = ns.notify_visit_signed(ctx.db, visit, actor=ctx.carlos)
     assert [(n.user_id, n.kind) for n in created] == [(ctx.laura.id, NotificationKind.VISIT_AS_COMPANION)]
 
 
 def test_visita_propia_no_avisa_a_nadie(ctx):
     prop = _prop(ctx, ctx.moyza, ctx.laura_agent)
     visit = _visit(ctx, prop, ctx.laura_agent)
-    assert ns.notify_visit_created(ctx.db, visit, actor=ctx.laura) == []
+    assert ns.notify_visit_signed(ctx.db, visit, actor=ctx.laura) == []
 
 
 def test_visita_completada_y_envio_fallido(ctx):

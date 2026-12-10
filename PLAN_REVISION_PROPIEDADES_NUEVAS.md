@@ -404,3 +404,11 @@ Riesgos y pendientes:
   el test de contadores.
 - Verificado: suite 1545 en verde + los 3 fallos conocidos; CSS recompilado; `ui_lint` 170
   avisos (sin cambios); 375 px sin desbordes en los dos Inicios y en la ventana del admin.
+
+### Aviso «Inmueble nuevo» a todo el equipo (2026-12-09)
+
+En la misma pasada de `notify_pending`, además del aviso de revisión al captador, se avisa
+a todos los agentes activos de las dos empresas (salvo el captador) con
+`property_new` (violet, icono `home`, entra en `PROPERTY_KINDS` y sale en el cuadro
+«Propiedades nuevas»). Interruptor `PROPERTY_NEW_NOTIFY_ENABLED`. Detalle, decisiones y
+estado en PLAN_SEIS_CAMBIOS_DICIEMBRE.md §C.

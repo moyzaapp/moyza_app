@@ -32,12 +32,13 @@ from app.core.config import settings
 from app.web.utils.flash import set_flash
 from app.web.dependencies.auth import is_admin, get_agent_from_user
 from app.core.constants import BusinessType
+from app.core.constants import VisitStatus
 from app.core.constants import ExternalPropertySource
 from app.core.constants import PhoneCountryCodes
 from app.core.numbers import format_es_decimal, parse_es_decimal
 from app.core.phone import PhoneValidationError, canonical_phone, phone_from_form, split_phone
 from app.services.visit_whatsapp_log_service import log_whatsapp_attempt
-from app.services.notification_service import notify_visit_created
+from app.services.notification_service import notify_visit_signed_once
 from app.services.notification_service import notify_visit_sheet_failed
 from app.services.performance_report_service import PerformanceReportService
 from app.services.company_scope import (
@@ -66,7 +67,20 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 # Estados de una visita sin firmar: se edita desde la vista previa y vuelve a ella
-UNSIGNED_VISIT_STATUSES = ("draft", "preview")
+UNSIGNED_VISIT_STATUSES = VisitStatus.UNSIGNED
+
+# Botones del alta: `name="action"`. «Guardar y firmar después» deja la hoja
+# en borrador (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §E); cualquier otro valor (o
+# ninguno) sigue el flujo de siempre: vista previa y firma.
+VISIT_ACTION_FIELD = "action"
+VISIT_ACTION_DRAFT = "draft"
+DRAFT_SAVED_EVENT = "draft_saved"
+DRAFT_SAVED_MESSAGE = "Hoja guardada como borrador"
+
+
+def wants_draft(form) -> bool:
+    """El formulario pide guardar en borrador («Guardar y firmar después»)."""
+    return str(form.get(VISIT_ACTION_FIELD) or "").strip() == VISIT_ACTION_DRAFT
 
 # Honorarios: importe o porcentaje, dígitos con separadores opcionales y '%'
 # final si es porcentaje (2500, 2.500, 2500,50, 2%, 2,5%). La regla de los
@@ -542,10 +556,17 @@ def _visit_agents_context(request: Request, db: Session, property_item, visit=No
 async def visits_page(
     request: Request,
     filtro: str = "",
+    estado: str = "",
     db: Session = Depends(get_db)
 ):
     """Listado de visitas. `filtro=externas`: solo las visitas a propiedades
-    externas (sin propiedad del inventario); cualquier otro valor, todas."""
+    externas (sin propiedad del inventario); cualquier otro valor, todas.
+
+    `estado` (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §E): `borrador` (sin firmar:
+    `draft` o `preview`), `firmada` (`signed` o `completed`) o `todas`. Se
+    combina con `filtro`: las pestañas cuentan dentro del estado elegido.
+    Un agente ve además el KPI «Borradores» con sus hojas sin firmar
+    (principal o acompañante) si tiene alguna."""
     current_user = request.state.user
     current_agent = None
 
@@ -586,11 +607,37 @@ async def visits_page(
     # es LEFT OUTER, así que ninguna se pierde por no tener propiedad.
     visits = visits_query.order_by(PropertyVisit.created_at.desc()).all()
 
+    # KPI «Borradores» del agente: sus hojas sin firmar en sus empresas (las
+    # que puede continuar), antes de filtrar
+    company_ids = get_company_ids(request)
+    draft_count = 0
+    if current_agent is not None:
+        draft_count = sum(
+            1 for visit in visits
+            if visit.is_unsigned
+            and visit.company_id in company_ids
+            and current_agent.id in visit.participating_agent_ids
+        )
+
+    status_filter = VisitStatus.normalize_filter(estado)
+    if status_filter == VisitStatus.FILTER_DRAFT:
+        visits = [visit for visit in visits if visit.is_unsigned]
+    elif status_filter == VisitStatus.FILTER_SIGNED:
+        visits = [visit for visit in visits if VisitStatus.is_counted(visit.visit_status)]
+
     total_count = len(visits)
     external_count = sum(1 for visit in visits if visit.property_id is None)
     visit_filter = "externas" if filtro == "externas" else "todas"
     if visit_filter == "externas":
         visits = [visit for visit in visits if visit.property_id is None]
+
+    def list_url(tipo: str, status: str) -> str:
+        params = []
+        if tipo == "externas":
+            params.append("filtro=externas")
+        if status != VisitStatus.FILTER_ALL:
+            params.append(f"estado={status}")
+        return "/visits" + ("?" + "&".join(params) if params else "")
 
     return templates.TemplateResponse(
         request=request,
@@ -600,9 +647,13 @@ async def visits_page(
             "visits": visits,
             "visit_filter": visit_filter,
             "visit_filter_tabs": [
-                ("todas", "Todas", "/visits", total_count),
-                ("externas", "Externas", "/visits?filtro=externas", external_count),
+                ("todas", "Todas", list_url("todas", status_filter), total_count),
+                ("externas", "Externas", list_url("externas", status_filter), external_count),
             ],
+            "status_filter": status_filter,
+            "status_filter_choices": VisitStatus.FILTER_CHOICES,
+            "draft_count": draft_count,
+            "drafts_url": list_url("todas", VisitStatus.FILTER_DRAFT),
             "current_user": current_user,
             "current_agent": current_agent
         }
@@ -783,13 +834,26 @@ def _visit_form_response(
     )
 
 
-def _save_new_visit(request: Request, db: Session, visit, *, generate_sheet: bool, back_url: str, event_data: dict):
+def _save_new_visit(
+    request: Request,
+    db: Session,
+    visit,
+    *,
+    generate_sheet: bool,
+    back_url: str,
+    event_data: dict,
+    stay_draft: bool = False,
+):
     """Guarda una visita nueva en borrador y sigue el flujo legal.
 
     Común al alta de una visita del inventario y de una externa: auditoría
-    `draft_created`, avisos in-app (`notify_visit_created`; sin propiedad no
-    hay captador al que avisar) y vista previa. Sin `generate_sheet` (flujo
-    antiguo) se completa sin firma y vuelve a `back_url`.
+    `draft_created` y vista previa. No avisa a nadie: el aviso al captador y
+    al acompañante sale al firmar (`notify_visit_signed_once`,
+    PLAN_SEIS_CAMBIOS_DICIEMBRE.md §E).
+    - `stay_draft` («Guardar y firmar después»): queda en `draft`, evento
+      `draft_saved` y vuelve al listado de visitas.
+    - Sin `generate_sheet` (flujo antiguo) se completa sin firma, avisa en
+      ese momento y vuelve a `back_url`.
     """
     from app.services.visit_audit_service import log_visit_event
 
@@ -811,9 +875,17 @@ def _save_new_visit(request: Request, db: Session, visit, *, generate_sheet: boo
         }
     )
 
-    # Aviso in-app al captador (si no participó) y al acompañante.
-    # Nunca rompe el alta: los errores quedan en el log.
-    notify_visit_created(db, visit, actor=request.state.user)
+    if stay_draft:
+        log_visit_event(
+            visit=visit,
+            event_type=DRAFT_SAVED_EVENT,
+            db=db,
+            request=request,
+            event_data={'visitor_name': visit.visitor_name}
+        )
+        response = RedirectResponse(url="/visits", status_code=302)
+        set_flash(response, "success", DRAFT_SAVED_MESSAGE)
+        return response
 
     # El PDF no se genera aquí: se genera después de que el cliente revise
     # el documento, acepte términos y firme (nuevo flujo legal)
@@ -823,8 +895,12 @@ def _save_new_visit(request: Request, db: Session, visit, *, generate_sheet: boo
         return response
 
     # Si no se solicita generar ficha, comportamiento antiguo (para compatibilidad)
-    visit.visit_status = 'completed'  # Completar directamente sin flujo legal
+    visit.visit_status = VisitStatus.COMPLETED  # Completar directamente sin flujo legal
     db.commit()
+
+    # Cuenta ya como firmada: aviso in-app al captador (si no participó) y
+    # al acompañante. Nunca rompe el alta: los errores quedan en el log.
+    notify_visit_signed_once(db, visit, actor=request.state.user, request=request)
 
     response = RedirectResponse(url=back_url, status_code=302)
     set_flash(response, "success", "Visita registrada")
@@ -887,7 +963,7 @@ async def create_visit(
             created_by=request.state.user.id,
             agent_id=agent_id,
             companion_agent_id=companion_agent_id,
-            visit_status='draft',
+            visit_status=VisitStatus.DRAFT,
             **details
         )
         return _save_new_visit(
@@ -895,6 +971,7 @@ async def create_visit(
             generate_sheet=generate_sheet,
             back_url=back_url,
             event_data={'property_id': property_id},
+            stay_draft=wants_draft(form),
         )
 
     except Exception:
@@ -963,7 +1040,7 @@ async def create_external_visit(
             created_by=request.state.user.id,
             agent_id=agent_id,
             companion_agent_id=companion_agent_id,
-            visit_status='draft',
+            visit_status=VisitStatus.DRAFT,
             **external_values,
             **details
         )
@@ -971,6 +1048,7 @@ async def create_external_visit(
             request, db, visit,
             generate_sheet=generate_sheet,
             back_url="/visits",
+            stay_draft=wants_draft(form),
             event_data={
                 'property_id': None,
                 'external': True,
@@ -1175,14 +1253,14 @@ async def preview_visit(
     property_item = visit.subject
 
     # Verificar que la visita está en estado draft o preview
-    if visit.visit_status not in ['draft', 'preview']:
+    if visit.visit_status not in VisitStatus.UNSIGNED:
         response = RedirectResponse(url=_property_back_url(property_item, get_company_ids(request), fallback="/visits"), status_code=302)
         set_flash(response, "warning", "Esta visita ya ha sido procesada")
         return response
 
     # Actualizar estado a preview si viene de draft
-    if visit.visit_status == 'draft':
-        visit.visit_status = 'preview'
+    if visit.visit_status == VisitStatus.DRAFT:
+        visit.visit_status = VisitStatus.PREVIEW
         db.commit()
 
         # Registrar evento de auditoría
@@ -1274,7 +1352,7 @@ async def signature_visit(
         return response
 
     # Verificar que no esté ya firmada
-    if visit.visit_status == 'signed' or visit.visit_status == 'completed':
+    if visit.visit_status in VisitStatus.COUNTED:
         response = RedirectResponse(url=f"/visits/complete/{visit_id}", status_code=302)
         set_flash(response, "info", "Esta visita ya ha sido firmada")
         return response
@@ -1317,7 +1395,7 @@ async def complete_visit_page(
         return response
 
     # Visita conjunta: los agentes confirman sus firmas antes de finalizar
-    if visit.visit_status == 'signed' and not visit.can_finalize_agents:
+    if visit.visit_status == VisitStatus.SIGNED and not visit.can_finalize_agents:
         response = RedirectResponse(url=f"/visits/agent-signatures/{visit_id}", status_code=302)
         set_flash(response, "warning", "Confirma las firmas de los agentes antes de finalizar la visita")
         return response
@@ -1355,12 +1433,12 @@ async def agent_signatures_page(
         set_flash(response, "error", "Visita no encontrada")
         return response
 
-    if visit.visit_status == 'completed':
+    if visit.visit_status == VisitStatus.COMPLETED:
         response = RedirectResponse(url=_property_back_url(visit.property, company_ids, fallback="/visits"), status_code=302)
         set_flash(response, "info", "Esta visita ya está finalizada")
         return response
 
-    if visit.visit_status != 'signed' or not visit.signature_filepath:
+    if visit.visit_status != VisitStatus.SIGNED or not visit.signature_filepath:
         response = RedirectResponse(url=f"/visits/signature/{visit_id}", status_code=302)
         set_flash(response, "warning", "El cliente debe firmar antes de confirmar las firmas de los agentes")
         return response
@@ -1429,7 +1507,7 @@ async def remove_companion(
 
     step_url = f"/visits/agent-signatures/{visit_id}"
 
-    if visit.visit_status != 'signed' or not visit.requires_agent_confirmation:
+    if visit.visit_status != VisitStatus.SIGNED or not visit.requires_agent_confirmation:
         response = RedirectResponse(url=step_url, status_code=302)
         set_flash(response, "error", "Solo se puede quitar al acompañante tras la firma del cliente y antes de finalizar")
         return response
@@ -1667,6 +1745,13 @@ async def update_visit(
             logger.info("Ficha de visita regenerada después de edición: %s", output_path)
             response = RedirectResponse(url="/visits", status_code=302)
             set_flash(response, "success", "Visita actualizada y ficha PDF actualizada")
+            return response
+
+        # Borrador guardado con «Guardar y firmar después»: sigue sin firmar
+        # (no pasa por la vista previa) y vuelve al listado (§E)
+        if visit.visit_status in UNSIGNED_VISIT_STATUSES and wants_draft(form):
+            response = RedirectResponse(url="/visits", status_code=302)
+            set_flash(response, "success", DRAFT_SAVED_MESSAGE)
             return response
 
         # Una visita aún sin firmar se editó desde su vista previa: se vuelve

@@ -81,6 +81,19 @@
     return chip;
   }
 
+  // Chip tras el título (mismo HTML que ui.badge): violeta en la ficha por
+  // revisar, gris en el resto de avisos de propiedades (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §D)
+  function labelChip(text, review) {
+    return el('span', 'inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ml-1 align-middle whitespace-nowrap ' +
+      (review ? 'bg-violet-100 text-violet-800' : 'bg-gray-100 text-gray-700'), text);
+  }
+
+  // Clases de la fila: ficha por revisar (violeta + borde, leída o no), sin leer (azul suave) o leída
+  function rowClass(n, review) {
+    if (review) return 'pl-3 pr-4 border-l-4 border-violet-400 bg-violet-50 hover:bg-violet-100';
+    return 'px-4 ' + (n.read ? 'hover:bg-gray-50' : 'bg-blue-50/60 hover:bg-blue-50');
+  }
+
   function message(text) {
     list.textContent = '';
     var li = el('li', 'px-4 py-6 text-center text-sm text-gray-500', text);
@@ -92,7 +105,8 @@
     if (!items.length) { message('Aún no tienes notificaciones'); return; }
     items.forEach(function (n) {
       var li = el('li');
-      var a = el('a', 'flex items-start gap-3 px-4 py-3 transition-colors ' + (n.read ? 'hover:bg-gray-50' : 'bg-blue-50/60 hover:bg-blue-50'));
+      var review = n.emphasis === 'review';
+      var a = el('a', 'flex items-start gap-3 py-3 transition-colors ' + rowClass(n, review));
       a.href = n.url;
       var box = el('span', 'w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ' + (TONES[n.tone] || TONES.gray));
       box.setAttribute('aria-hidden', 'true');
@@ -103,7 +117,9 @@
       path.setAttribute('stroke-linecap', 'round'); path.setAttribute('stroke-linejoin', 'round'); path.setAttribute('d', ICONS[n.icon] || BELL);
       svg.appendChild(path); box.appendChild(svg);
       var body = el('span', 'min-w-0 flex-1');
-      body.appendChild(el('span', 'block text-sm ' + (n.read ? 'text-gray-700' : 'font-semibold text-gray-900'), n.title));
+      var title = el('span', 'block text-sm ' + (n.read ? 'text-gray-700' : 'font-semibold text-gray-900'), n.title);
+      if (n.label) title.appendChild(labelChip(n.label, review));
+      body.appendChild(title);
       if (n.body) body.appendChild(el('span', 'block text-xs text-gray-500 mt-0.5 truncate', n.body));
       if (n.company) {
         // Vista unificada con varias empresas: distintivo (mismo HTML que ui.company_badge)
@@ -115,7 +131,7 @@
       }
       a.appendChild(box); a.appendChild(body);
       if (!n.read) {
-        var dot = el('span', 'w-2 h-2 rounded-full bg-blue-600 shrink-0 mt-2');
+        var dot = el('span', 'w-2 h-2 rounded-full shrink-0 mt-2 ' + (review ? 'bg-violet-600' : 'bg-blue-600'));
         dot.setAttribute('aria-hidden', 'true');
         a.appendChild(dot);
       }

@@ -1,5 +1,6 @@
 {% extends 'base.html' %}
 {% import "components/ui_macros.html" as ui %}
+{% from "dashboard/components/icons.html" import icon %}
 
 {% block title %}
 Visitas
@@ -33,9 +34,27 @@ Visitas
 
 </div>
 
-{# Filtro: todas o solo las visitas a propiedades externas (`?filtro=externas`) #}
-<div class="mb-4">
-    {{ ui.tabs(visit_filter_tabs, visit_filter, label="Filtrar visitas") }}
+{# KPI «Borradores» del agente: sus hojas sin firmar (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §E); solo si tiene alguna #}
+{% if draft_count %}
+<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-4 sm:mb-6">
+    {% call ui.kpi_card("Borradores", draft_count, tone="amber",
+                        hint=("Hoja tuya sin firmar por el cliente" if draft_count == 1 else "Hojas tuyas sin firmar por el cliente"),
+                        href=drafts_url, active=(status_filter == VisitStatus.FILTER_DRAFT)) %}
+        {{ icon('document') }}
+    {% endcall %}
+</div>
+{% endif %}
+
+{# Filtros: tipo (todas o solo externas, `?filtro=externas`) y estado (`?estado=borrador|firmada`) #}
+<div class="mb-4 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
+    <div class="min-w-0">
+        {{ ui.tabs(visit_filter_tabs, visit_filter, label="Filtrar visitas") }}
+    </div>
+    <form method="GET" action="/visits" class="w-full sm:w-52 shrink-0">
+        {% if visit_filter == 'externas' %}<input type="hidden" name="filtro" value="externas">{% endif %}
+        {{ ui.select("estado", "Estado", status_filter_choices, value=status_filter, empty=None, attrs='onchange="this.form.requestSubmit()"', id="visitStatusFilter") }}
+        <noscript>{{ ui.button("Filtrar", "secondary", type="submit", extra="mt-2") }}</noscript>
+    </form>
 </div>
 
 {% include 'visits/table.html' %}

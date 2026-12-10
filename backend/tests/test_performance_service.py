@@ -14,6 +14,7 @@ Ejecución dentro del contenedor:
     docker exec moyza_backend python -m pytest tests/test_performance_service.py -q
 """
 from datetime import datetime
+from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -48,18 +49,51 @@ def _sql(clause):
 
 class TestPeriod:
 
+    # Semana comercial: de viernes 14:00 a viernes 14:00 hora de Madrid, en UTC
+    # naive (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §A). En octubre (CEST, UTC+2) las
+    # 14:00 de Madrid son las 12:00 UTC. NOW es jueves 8 oct 10:30 UTC.
+
     def test_semana_en_curso_por_defecto(self):
         p = svc_cls.period("WEEKLY", "", now=NOW)
-        assert p.start == datetime(2026, 10, 5)
-        assert p.end == datetime(2026, 10, 11, 23, 59, 59)
+        assert p.start == datetime(2026, 10, 2, 12, 0)
+        assert p.end == datetime(2026, 10, 9, 11, 59, 59)
         assert p.is_current and not p.show_next
-        assert p.prev_start == datetime(2026, 9, 28)
-        assert p.label == "5 oct – 11 oct 2026"
+        assert p.prev_start == datetime(2026, 9, 25, 12, 0)
+        assert p.label == "vie 2 oct 14:00 – vie 9 oct 14:00 2026"
+        # La URL lleva la fecha del viernes de inicio
+        assert (p.start_str, p.prev_str, p.next_str) == ("2026-10-02", "2026-09-25", "2026-10-09")
 
-    def test_semana_normaliza_al_lunes(self):
+    def test_semana_normaliza_al_viernes(self):
+        # Jueves 17 sep -> semana que empezó el viernes 11 sep a las 14:00
         p = svc_cls.period("WEEKLY", "2026-09-17", now=NOW)
-        assert p.start == datetime(2026, 9, 14)
+        assert p.start == datetime(2026, 9, 11, 12, 0)
         assert not p.is_current and p.show_next
+
+    def test_semana_del_viernes_empieza_ese_viernes(self):
+        assert svc_cls.period("WEEKLY", "2026-09-18", now=NOW).start == datetime(2026, 9, 18, 12, 0)
+        assert svc_cls.period("WEEKLY", "2026-09-19", now=NOW).start == datetime(2026, 9, 18, 12, 0)
+
+    def test_semana_en_curso_cambia_el_viernes_a_las_14_madrid(self):
+        # Viernes 9 oct: 13:59 Madrid (11:59 UTC) sigue la semana; 14:00 abre la siguiente
+        assert svc_cls.period("WEEKLY", "", now=datetime(2026, 10, 9, 11, 59)).start == datetime(2026, 10, 2, 12, 0)
+        assert svc_cls.period("WEEKLY", "", now=datetime(2026, 10, 9, 12, 0)).start == datetime(2026, 10, 9, 12, 0)
+
+    def test_navegar_atras_y_adelante_no_salta_semanas(self):
+        p = svc_cls.period("WEEKLY", "", now=NOW)
+        starts = [p.start]
+        for _ in range(60):  # cruza dos cambios de hora
+            p = svc_cls.period("WEEKLY", p.prev_str, now=NOW)
+            assert svc_cls.week_bounds(p.start)[1] == starts[-1] - timedelta(seconds=1)
+            starts.append(p.start)
+        for expected in reversed(starts[:-1]):
+            p = svc_cls.period("WEEKLY", p.next_str, now=NOW)
+            assert p.start == expected
+
+    def test_semana_antigua_conserva_tramo_y_etiqueta(self):
+        legacy = datetime(2026, 9, 28)  # lunes 00:00: snapshot congelado antes del cambio
+        assert svc_cls.normalize_start("WEEKLY", legacy) == legacy
+        assert svc_cls.week_bounds(legacy) == (legacy, datetime(2026, 10, 4, 23, 59, 59))
+        assert svc_cls.period_label("WEEKLY", legacy) == "28 sep – 4 oct 2026"
 
     def test_mes_cruza_el_anio(self):
         p = svc_cls.period("MONTHLY", "2026-01-20", now=NOW)
@@ -98,14 +132,16 @@ class TestPeriod:
     @pytest.mark.parametrize("value", ["0001-01-01", "9999-12-31", "1999-12-31"])
     def test_anios_fuera_de_rango_vuelven_al_en_curso(self, value):
         p = svc_cls.period("WEEKLY", value, now=NOW)
-        assert p.start == datetime(2026, 10, 5)
+        assert p.start == datetime(2026, 10, 2, 12, 0)
 
     def test_fecha_invalida_es_periodo_en_curso(self):
         assert svc_cls.period("MONTHLY", "2026-13-45", now=NOW).start == datetime(2026, 10, 1)
 
     @pytest.mark.parametrize("period_type, start, expected", [
-        ("WEEKLY", datetime(2026, 10, 5), True),
-        ("WEEKLY", datetime(2026, 9, 28), False),
+        ("WEEKLY", datetime(2026, 10, 2, 12, 0), True),
+        ("WEEKLY", datetime(2026, 10, 5, 15, 0), True),   # cualquier momento de la semana
+        ("WEEKLY", datetime(2026, 9, 25, 12, 0), False),
+        ("WEEKLY", datetime(2026, 10, 5), False),         # lunes 00:00: inicio antiguo, es él mismo
         ("MONTHLY", datetime(2026, 10, 1), True),
         ("MONTHLY", datetime(2025, 10, 1), False),
         ("YEARLY", datetime(2026, 1, 1), True),

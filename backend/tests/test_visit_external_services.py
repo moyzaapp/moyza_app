@@ -244,7 +244,7 @@ def test_inicio_cuenta_y_pinta_la_externa(ctx):
     assert metrics[ctx.carlos.id]["hojas_visita"] == 1
     assert metrics[ctx.laura.id]["hojas_visita"] == 1
     assert svc._company_visit_count(week.start, week.end) >= 1
-    assert svc.agent_trend(ctx.carlos, week, now=NOW).series[0].data[-1] == 1
+    assert svc.trend_dataset([ctx.carlos], week, now=NOW)["series"]["hojas_visita"][ctx.carlos.id][-1] == 1
     # En MOES cuenta por agente (PLAN_HOJAS_VISITA_POR_AGENTE.md, D3), pero no
     # en el KPI de equipo, que son las visitas registradas en la empresa
     assert moes.team_metrics([ctx.laura.id], week)[ctx.laura.id]["hojas_visita"] == 1
@@ -321,7 +321,7 @@ def test_alta_de_externa_sin_acompanante_no_avisa(ctx):
     from app.services import notification_service as ns
 
     visit = _external(ctx, agent=ctx.carlos)
-    assert ns.notify_visit_created(ctx.db, visit, actor=ctx.carlos_user) == []
+    assert ns.notify_visit_signed(ctx.db, visit, actor=ctx.carlos_user) == []
 
 
 def test_alta_de_externa_avisa_al_acompanante_y_no_a_un_captador(ctx):
@@ -329,7 +329,7 @@ def test_alta_de_externa_avisa_al_acompanante_y_no_a_un_captador(ctx):
     from app.services.notification_service import NotificationKind
 
     visit = _external(ctx, agent=ctx.carlos, companion=ctx.laura)
-    created = ns.notify_visit_created(ctx.db, visit, actor=ctx.carlos_user)
+    created = ns.notify_visit_signed(ctx.db, visit, actor=ctx.carlos_user)
     assert _kinds(created) == [NotificationKind.VISIT_AS_COMPANION]
     [notice] = created
     assert notice.user_id == ctx.laura_user.id

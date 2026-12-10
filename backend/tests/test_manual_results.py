@@ -40,8 +40,11 @@ from app.services.performance_report_service import PerformanceReportService
 
 
 MARCH = (datetime(2025, 3, 1), datetime(2025, 3, 31, 23, 59, 59))
-# Semana del lunes 10 al domingo 16 de marzo de 2025
+# Semana ANTIGUA del lunes 10 al domingo 16 de marzo de 2025 (snapshot congelado
+# antes de la semana comercial; PLAN_SEIS_CAMBIOS_DICIEMBRE.md §A, decisión 4)
 WEEK = (datetime(2025, 3, 10), datetime(2025, 3, 16, 23, 59, 59))
+# Semana comercial del viernes 7 mar 14:00 al viernes 14 mar 13:59:59 Madrid (UTC+1)
+BUSINESS_WEEK = (datetime(2025, 3, 7, 13, 0), datetime(2025, 3, 14, 12, 59, 59))
 
 
 # ---------------------------------------------------------------------------
@@ -258,13 +261,39 @@ def test_refresco_del_snapshot_semanal_mensual_y_anual_de_captaciones(ctx):
     assert week.is_locked and week.locked_at == datetime(2025, 4, 1, 3, 0)
     assert (other_week.captaciones_crm, moes_week.captaciones_crm) == (6, 8)
 
-    # La tarjeta de la semana cerrada lee el snapshot
+    # La URL de ese lunes abre ahora la semana comercial que lo contiene (viernes 7
+    # a jueves 13), sin snapshot: se calcula en vivo y también ve la captación
     svc = PerformanceReportService(ctx.db, ctx.moyza.id)
-    metrics, _ = svc.metrics_for_period(ctx.ana.id, svc.period(PeriodType.WEEKLY, "2025-03-10"))
-    assert metrics["captaciones_crm"] == 1
+    period = svc.period(PeriodType.WEEKLY, "2025-03-10")
+    assert (period.start, period.end) == BUSINESS_WEEK
+    metrics, report = svc.metrics_for_period(ctx.ana.id, period)
+    assert report is None and metrics["captaciones_crm"] == 1
 
     closing_service.delete_closing(ctx.db, ctx.moyza.id, record.id)
     assert (week.captaciones_crm, month.captaciones_crm, year.captaciones_crm) == (0, 0, 0)
+
+
+def test_refresco_del_snapshot_de_la_semana_comercial(ctx):
+    """El viernes cuenta en la semana que empieza ese viernes a las 14:00; el
+    jueves, en la anterior. Los dos snapshots se recalculan cada uno con lo suyo."""
+    week = _locked(ctx, ctx.ana, PeriodType.WEEKLY, BUSINESS_WEEK, captaciones_crm=5)
+    previous = _locked(ctx, ctx.ana, PeriodType.WEEKLY,
+                       (datetime(2025, 2, 28, 13, 0), datetime(2025, 3, 7, 12, 59, 59)), captaciones_crm=5)
+
+    _create(ctx, "captacion", [ctx.ana.id], closed_on=date(2025, 3, 7))    # viernes
+    assert (week.captaciones_crm, previous.captaciones_crm) == (1, 5)
+    _create(ctx, "captacion", [ctx.ana.id], closed_on=date(2025, 3, 6))    # jueves
+    assert (week.captaciones_crm, previous.captaciones_crm) == (1, 1)
+    _create(ctx, "captacion", [ctx.ana.id], closed_on=date(2025, 3, 13))   # jueves siguiente
+    assert week.captaciones_crm == 2
+
+    # La tarjeta de esa semana (cualquier día de viernes a jueves en la URL) lee el snapshot
+    svc = PerformanceReportService(ctx.db, ctx.moyza.id)
+    for day in ("2025-03-07", "2025-03-10", "2025-03-13"):
+        period = svc.period(PeriodType.WEEKLY, day)
+        assert (period.start, period.end) == BUSINESS_WEEK
+        metrics, report = svc.metrics_for_period(ctx.ana.id, period)
+        assert report is week and metrics["captaciones_crm"] == 2
 
 
 def test_refresco_del_snapshot_semanal_de_bajadas_y_cierres_sin_semana(ctx):

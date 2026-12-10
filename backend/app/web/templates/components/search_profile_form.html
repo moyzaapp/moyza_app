@@ -55,6 +55,10 @@
   - Tipo de inmueble: casillas `property_types` (se pueden marcar varias; al
     menos una cuando se exigen los mínimos, lo valida search-profile.js y el
     servidor). `type_empty` ya no se usa: era el texto vacío del desplegable.
+  - finance: situación económica guardada del comprador (`buyer.finance`,
+    PLAN_SEIS_CAMBIOS_DICIEMBRE.md §B). Va en un bloque plegado tras
+    "Imprescindibles" en todos los formularios que usan el macro; se guarda en
+    el mismo POST (buyer_finance_service.store_from_form).
   - caller(): campos extra al final (p. ej. "Agente responsable" en la ficha).
 #}
 {% import "components/ui_macros.html" as ui %}
@@ -152,7 +156,7 @@
 </div>
 {%- endmacro %}
 
-{% macro search_profile_fields(criteria=None, location={}, property_types=[], alert_operation=None, prefix="sp", required=False, notes_name="notes", type_empty=None, required_operations=None, minimums_if_filled=False) -%}
+{% macro search_profile_fields(criteria=None, location={}, property_types=[], alert_operation=None, prefix="sp", required=False, notes_name="notes", type_empty=None, required_operations=None, minimums_if_filled=False, finance=None) -%}
 {% set c = criteria %}
 {# Tipos marcados: la lista del perfil o, en perfiles anteriores, su tipo único #}
 {% set selected_types = ((c.property_types or ([c.property_type] if c.property_type else [])) if c else []) %}
@@ -247,6 +251,72 @@
     {{ ui.field(notes_name, "Imprescindibles", type="textarea", value=(c.notes if c and c.notes else ""),
                 placeholder="Ej: planta baja, terraza, sin reformar…", id=prefix ~ "Notes") }}
 
+    {{ _finance(finance, prefix) }}
+
     {% if caller %}{{ caller() }}{% endif %}
 </div>
+{%- endmacro %}
+
+{# Situación económica del comprador (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §B): bloque plegado,
+   abierto si ya hay datos. Campos `fin_*` (no chocan con los del perfil) que se guardan
+   en el mismo POST con buyer_finance_service.store_from_form; `fin_form` dice al
+   servidor que el bloque viene en el formulario. No entra en el cruce ni en los mínimos.
+   /static/js/search-profile.js muestra el contrato del otro comprador solo con nombre y
+   el detalle de préstamos solo con «Sí tiene» (y siempre si ya tienen valor). #}
+{% macro _finance(f, prefix) -%}
+{% set filled = (f | finance_summary) | length %}
+{% set co_contract_shown = f and (f.co_buyer_name or f.co_buyer_contract) %}
+{% set loans_detail_shown = f and (f.has_loans or f.loans_detail) %}
+{% set amount_attrs = 'min="0" step="1" inputmode="numeric"' %}
+<details class="group rounded-xl border border-gray-200" data-finance {% if filled %}open{% endif %}>
+    <summary class="flex items-center justify-between gap-3 min-h-[2.75rem] px-3 sm:px-4 py-2 cursor-pointer select-none rounded-xl text-sm font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 [&::-webkit-details-marker]:hidden list-none">
+        <span>
+            Situación económica
+            <span class="font-normal text-gray-500">· opcional{% if filled %} · {{ filled }} {{ "dato" if filled == 1 else "datos" }}{% endif %}</span>
+        </span>
+        <svg class="w-5 h-5 shrink-0 text-gray-500 transition-transform group-open:rotate-180" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="m19.5 8.25-7.5 7.5-7.5-7.5"/></svg>
+    </summary>
+
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 px-3 sm:px-4 pb-3 sm:pb-4 pt-1">
+        <input type="hidden" name="fin_form" value="1">
+        <p class="sm:col-span-2 text-xs text-gray-500">Datos del comprador para preparar la operación. No cambian las propiedades sugeridas.</p>
+
+        {{ ui.field("fin_savings", "Ahorro disponible (€)", type="number",
+                    value=((f.savings | int) if f and f.savings is not none else ""),
+                    placeholder="–", attrs=amount_attrs, id=prefix ~ "FinSavings") }}
+        {{ ui.field("fin_cash_amount", "Al contado (€)", type="number",
+                    value=((f.cash_amount | int) if f and f.cash_amount is not none else ""),
+                    placeholder="–", attrs=amount_attrs, help="Lo que puede pagar sin hipoteca", id=prefix ~ "FinCash") }}
+
+        {{ ui.select("fin_contract", "Contrato", ContractType.choices(), value=(f.contract if f else none),
+                     empty="Sin indicar", id=prefix ~ "FinContract") }}
+        {{ ui.select("fin_financing", "Financiación", FinancingStatus.choices(), value=(f.financing if f else none),
+                     empty="Sin indicar", id=prefix ~ "FinFinancing") }}
+
+        {{ ui.field("fin_co_buyer_name", "Otro comprador", value=(f.co_buyer_name or "" if f else ""),
+                    placeholder="Nombre y apellidos", attrs='autocomplete="off" maxlength="120" data-fin-co-name',
+                    id=prefix ~ "FinCoName") }}
+        {{ ui.field("fin_co_buyer_phone", "Tel. otro comprador", type="tel", value=((f.co_buyer_phone | phone_display) if f else ""),
+                    placeholder="Ej: 600 112 233", attrs='autocomplete="off" inputmode="tel" maxlength="30"',
+                    id=prefix ~ "FinCoPhone") }}
+
+        <div data-fin-co-contract {% if not co_contract_shown %}class="hidden"{% endif %}>
+            {{ ui.select("fin_co_buyer_contract", "Contrato del otro comprador", ContractType.choices(),
+                         value=(f.co_buyer_contract if f else none), empty="Sin indicar", id=prefix ~ "FinCoContract") }}
+        </div>
+        {{ ui.select("fin_has_loans", "Préstamos", LoansPreference.choices(),
+                     value=(((LoansPreference.YES if f.has_loans else LoansPreference.NO) if f and f.has_loans is not none else LoansPreference.ANY)),
+                     empty=none, attrs="data-fin-loans", id=prefix ~ "FinLoans") }}
+
+        <div class="sm:col-span-2 {% if not loans_detail_shown %}hidden{% endif %}" data-fin-loans-detail>
+            {{ ui.field("fin_loans_detail", "Detalle de préstamos", type="textarea", value=(f.loans_detail or "" if f else ""),
+                        placeholder="Uno por línea: tipo, cuota mensual, lo que queda…", id=prefix ~ "FinLoansDetail") }}
+        </div>
+
+        <div class="sm:col-span-2">
+            {{ ui.field("fin_notes", "Notas", type="textarea", value=(f.notes or "" if f else ""),
+                        placeholder="Otros datos económicos: nómina, aval, ayudas…", id=prefix ~ "FinNotes") }}
+        </div>
+    </div>
+</details>
 {%- endmacro %}

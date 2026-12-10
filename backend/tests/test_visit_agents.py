@@ -560,12 +560,21 @@ def test_visita_en_propiedad_ajena_la_ven_visitante_y_captador(foreign_visit_dat
     svc = PerformanceReportService(db, moes.id)
     start = datetime.utcnow() - timedelta(days=1)
     end = datetime.utcnow() + timedelta(days=1)
-    hojas = {
-        key: svc.calculate_metrics(foreign_visit_data[key], start, end)["hojas_visita"]
-        for key in ("visitante", "acompanante", "captador")
-    }
+
+    def hojas():
+        return {
+            key: svc.calculate_metrics(foreign_visit_data[key], start, end)["hojas_visita"]
+            for key in ("visitante", "acompanante", "captador")
+        }
+
+    # Sin firmar es un borrador y no cuenta (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §E)
+    assert hojas() == {"visitante": 0, "acompanante": 0, "captador": 0}
+    visit = db.query(PropertyVisit).filter(PropertyVisit.property_id == prop_id).one()
+    visit.visit_status = "signed"
+    db.commit()
+    result = hojas()
     db.close()
-    assert hojas == {"visitante": 1, "acompanante": 1, "captador": 0}
+    assert result == {"visitante": 1, "acompanante": 1, "captador": 0}
 
 
 def test_acompanante_de_otra_empresa_en_el_alta(foreign_visit_data):

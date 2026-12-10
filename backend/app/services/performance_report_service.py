@@ -28,7 +28,10 @@ PLAN_RESULTADOS_COMERCIALES.md. Reglas:
   ni el histórico de precios del CRM. Si se registra o borra uno en un
   período ya congelado, `refresh_manual_snapshot` recalcula sus columnas.
 - Períodos semana, mes y año. El período en curso se calcula en vivo; uno
-  pasado se lee de su snapshot congelado si existe.
+  pasado se lee de su snapshot congelado si existe. La semana es la semana
+  comercial de viernes 14:00 a viernes 14:00 hora de Madrid, en UTC naive
+  (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §A, `app/core/business_week.py`); los
+  snapshots semanales antiguos (lunes 00:00) conservan su tramo y etiqueta.
 - Las métricas con objetivo dependen del período (`PerformanceObjectives`).
 - Trazabilidad (PLAN_TRAZABILIDAD_INDICADORES.md): `indicator_rows` devuelve
   los registros que componen cada número con la MISMA consulta que el
@@ -47,6 +50,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 from sqlalchemy.orm import joinedload
 
+from app.core import business_week
 from app.core.constants import ManualResultKind
 from app.core.constants import PerformanceObjectives
 from app.core.constants import PeriodType
@@ -61,6 +65,7 @@ from app.models.property_price_history import PropertyPriceHistory
 from app.models.property_visit import PropertyVisit
 from app.services.company_scope import scope_active_agents
 from app.services.company_scope import scope_agents
+from app.services.company_scope import counted_visits_filter
 from app.services.company_scope import visits_for_agent
 
 
@@ -169,17 +174,26 @@ class Period:
     show_next: bool
     label: str
 
+    # Fechas `YYYY-MM-DD` de los enlaces. En la semana, la del viernes de
+    # inicio en hora de Madrid (`business_week.start_param`), que
+    # `PerformanceReportService.period` vuelve a convertir en el mismo inicio.
+
+    def _param(self, value: datetime) -> str:
+        if self.period_type == PeriodType.WEEKLY:
+            return business_week.start_param(value)
+        return value.strftime("%Y-%m-%d")
+
     @property
     def start_str(self) -> str:
-        return self.start.strftime("%Y-%m-%d")
+        return self._param(self.start)
 
     @property
     def prev_str(self) -> str:
-        return self.prev_start.strftime("%Y-%m-%d")
+        return self._param(self.prev_start)
 
     @property
     def next_str(self) -> str:
-        return self.next_start.strftime("%Y-%m-%d")
+        return self._param(self.next_start)
 
 
 def _empty_counts() -> dict:
@@ -314,15 +328,20 @@ class PerformanceReportService:
 
     @classmethod
     def current_week_start(cls, now: Optional[datetime] = None) -> datetime:
-        today = cls._now(now).date()
-        monday = today - timedelta(days=today.weekday())
-        return datetime(monday.year, monday.month, monday.day)
+        """Inicio de la semana comercial en curso: último viernes 14:00 Madrid (UTC naive).
+
+        PLAN_SEIS_CAMBIOS_DICIEMBRE.md §A; las reglas están en `app/core/business_week.py`.
+        """
+        return business_week.week_start_containing(cls._now(now))
 
     @staticmethod
     def week_bounds(period_start: datetime):
-        """Lun 00:00:00 → Dom 23:59:59"""
-        end = period_start + timedelta(days=6)
-        return period_start, datetime(end.year, end.month, end.day, 23, 59, 59)
+        """Viernes 14:00:00 → viernes 13:59:59 Madrid (en UTC naive).
+
+        Un inicio antiguo (lunes 00:00, snapshots de antes del cambio) conserva
+        su tramo: lunes 00:00:00 → domingo 23:59:59.
+        """
+        return business_week.week_bounds(period_start)
 
     @classmethod
     def current_month_start(cls, now: Optional[datetime] = None) -> datetime:
@@ -347,13 +366,21 @@ class PerformanceReportService:
 
     @classmethod
     def normalize_start(cls, period_type: str, value: datetime) -> datetime:
-        """Inicio del período que contiene `value` (lunes, día 1 o 1 de enero)."""
+        """Inicio del período que contiene `value` (viernes 14:00 Madrid, día 1 o 1 de enero).
+
+        Semana: si `value` es un inicio antiguo (lunes 00:00:00 exacto, el
+        `period_start` de los snapshots y objetivos congelados antes de la
+        semana comercial), se devuelve tal cual. Así un informe antiguo se
+        identifica a sí mismo (`is_current_period`, histórico, etiqueta) en
+        lugar de caer en la semana comercial que contiene ese lunes.
+        """
         if period_type == PeriodType.YEARLY:
             return datetime(value.year, 1, 1)
         if period_type == PeriodType.MONTHLY:
             return datetime(value.year, value.month, 1)
-        monday = value - timedelta(days=value.weekday())
-        return datetime(monday.year, monday.month, monday.day)
+        if business_week.is_legacy_week_start(value):
+            return value
+        return business_week.week_start_containing(value)
 
     @classmethod
     def current_period_start(cls, period_type: str, now: Optional[datetime] = None) -> datetime:
@@ -379,7 +406,8 @@ class PerformanceReportService:
         if period_type == PeriodType.MONTHLY:
             index = period_start.year * 12 + (period_start.month - 1) + steps
             return datetime(index // 12, index % 12 + 1, 1)
-        return period_start + timedelta(days=7 * steps)
+        # Semana: se suman días en hora de Madrid (el cambio de hora no mueve las 14:00)
+        return business_week.shift_week(period_start, steps)
 
     @classmethod
     def previous_period_start(cls, period_type: str, now: Optional[datetime] = None) -> datetime:
@@ -396,18 +424,29 @@ class PerformanceReportService:
             return str(period_start.year)
         if period_type == PeriodType.MONTHLY:
             return f"{MONTH_NAMES[period_start.month - 1]} {period_start.year}"
-        _, end = cls.week_bounds(period_start)
-        return (
-            f"{period_start.day} {MONTH_ABBR[period_start.month - 1]} – "
-            f"{end.day} {MONTH_ABBR[end.month - 1]} {end.year}"
-        )
+        # «vie 4 dic 14:00 – vie 11 dic 14:00 2026»; un inicio antiguo, «23 nov – 29 nov 2026»
+        return business_week.week_label(period_start)
+
+    @classmethod
+    def parse_period_start(cls, period_type: str, period_start_str: str) -> datetime:
+        """Inicio del período de la fecha `YYYY-MM-DD` de la URL (ValueError si no es fecha).
+
+        Semana: la fecha es la del viernes de inicio en Madrid (`Period.start_str`);
+        cualquier otro día cae en la semana que empezó el viernes anterior
+        (`business_week.week_start_for_date`). Mes y año: su día 1 / 1 de enero.
+        """
+        day = datetime.strptime(period_start_str, "%Y-%m-%d")
+        if period_type == PeriodType.WEEKLY:
+            return business_week.week_start_for_date(day.date())
+        return cls.normalize_start(period_type, day)
 
     @classmethod
     def period(cls, period_type: str, period_start_str: str = "", now: Optional[datetime] = None) -> Period:
         """Resuelve tipo y fecha de los query params en un `Period` completo.
 
         Tipo desconocido -> semana. Fecha vacía o inválida -> período en curso.
-        Cualquier fecha se normaliza al inicio de su período.
+        Cualquier fecha se normaliza al inicio de su período (semana: la del
+        viernes ≤ esa fecha, ver `parse_period_start`).
         """
         if not PeriodType.is_valid(period_type):
             period_type = PeriodType.DEFAULT
@@ -417,8 +456,8 @@ class PerformanceReportService:
         start = current_start
         if period_start_str:
             try:
-                start = cls.normalize_start(period_type, datetime.strptime(period_start_str, "%Y-%m-%d"))
-            except ValueError:
+                start = cls.parse_period_start(period_type, period_start_str)
+            except (ValueError, OverflowError):
                 start = current_start
             # Fechas absurdas (año 1, 9999...) desbordan la navegación
             if not MIN_PERIOD_YEAR <= start.year <= current_start.year + 1:
@@ -580,8 +619,10 @@ class PerformanceReportService:
         agent_col, date_col, _type_col, company_col, build = spec
         company_id = self._require_company()
         if isinstance(date_col.type, Date):
-            # Columna de fecha sin hora (registros manuales): se compara con días, no con instantes
-            period_start, period_end = period_start.date(), period_end.date()
+            # Columna de fecha sin hora (registros manuales): se compara con días, no con
+            # instantes. En la semana comercial, de viernes a jueves (fechas de Madrid):
+            # el viernes es de la semana que empieza ese día a las 14:00
+            period_start, period_end = business_week.day_bounds(period_start, period_end)
         query = build(query).filter(
             agent_col.in_(list(agent_ids)),
             date_col >= period_start,
@@ -602,10 +643,16 @@ class PerformanceReportService:
         No depende de la empresa del servicio: `refresh_visits_snapshot` la
         usa sin empresa. Mismo rango (`>=` y `<=`) que la migración
         `u7v8w9x0y1z2`, que recalculó con ella los snapshots congelados.
+
+        Solo las firmadas (`counted_visits_filter`, PLAN_SEIS_CAMBIOS_DICIEMBRE.md
+        §E): los borradores no cuentan, ni en el contador ni en el detalle
+        de la lupa ni al recalcular snapshots. La fecha sigue siendo
+        `created_at` (la de la visita, no la de la firma).
         """
         return (
             visits_for_agent(query, agent_id)
             .filter(
+                counted_visits_filter(),
                 PropertyVisit.created_at >= period_start,
                 PropertyVisit.created_at <= period_end,
             )
@@ -1017,7 +1064,16 @@ class PerformanceReportService:
 
     @staticmethod
     def date_range_text(period_start: datetime, period_end: datetime) -> str:
-        """'entre el 1 y el 31 de octubre de 2026' (agrupa mes y año comunes)."""
+        """'entre el 1 y el 31 de octubre de 2026' (agrupa mes y año comunes).
+
+        Una semana comercial se dice con sus horas: 'desde el viernes 4 de
+        diciembre a las 14:00 hasta el viernes 11 de diciembre de 2026 a las
+        14:00 (hora de Madrid)'. Acepta también fechas (`date`).
+        """
+        if isinstance(period_start, datetime) and isinstance(period_end, datetime) \
+                and business_week.is_business_week_bounds(period_start, period_end):
+            return business_week.week_range_text(period_start)
+
         def month(d):
             return MONTH_NAMES[d.month - 1].lower()
 
@@ -1042,6 +1098,8 @@ class PerformanceReportService:
         name = agent.name
         brand = company.name
         dates = cls.date_range_text(period_start, period_end)
+        # Registros manuales (fecha sin hora): los días que cuentan, como en `_scoped_indicator_query`
+        days = cls.date_range_text(*business_week.day_bounds(period_start, period_end))
         label = PerformanceObjectives.LABELS.get(indicator, indicator)
 
         if indicator == "contactos":
@@ -1053,13 +1111,13 @@ class PerformanceReportService:
         if indicator == "captaciones_crm" and indicator in MANUAL_INDICATORS:
             return (
                 f"{label} = captaciones registradas por el administrador en {brand} a nombre de "
-                f"{name}, con fecha {dates}. El tipo es el que se indicó al registrarla. Una "
+                f"{name}, con fecha {days}. El tipo es el que se indicó al registrarla. Una "
                 f"captación compartida con otro agente cuenta entera para cada uno."
             )
         if indicator == "bajadas" and indicator in MANUAL_INDICATORS:
             return (
                 f"{label} = bajadas de precio registradas por el administrador en {brand} a nombre "
-                f"de {name}, con fecha {dates}. El tipo es el que se indicó al registrarla. Una "
+                f"de {name}, con fecha {days}. El tipo es el que se indicó al registrarla. Una "
                 f"bajada compartida con otro agente cuenta entera para cada uno."
             )
         if indicator == "captaciones_crm":
@@ -1075,7 +1133,7 @@ class PerformanceReportService:
         if indicator == "cierres":
             return (
                 f"{label} = cierres (firma o venta de una propiedad) registrados por el "
-                f"administrador en {brand} a nombre de {name}, con fecha de cierre {dates}. "
+                f"administrador en {brand} a nombre de {name}, con fecha de cierre {days}. "
                 f"El tipo es el que se indicó al registrarlo. Un cierre compartido con otro "
                 f"agente cuenta entero para cada uno."
             )
@@ -1315,9 +1373,17 @@ class PerformanceReportService:
             return []
         moment = datetime(day.year, day.month, day.day)
         sale_key, rent_key = BREAKDOWN_KEYS[indicator]
-        touched = []
+        starts = []
         for period_type in MANUAL_SNAPSHOT_PERIODS[indicator]:
-            start = self.normalize_start(period_type, moment)
+            if period_type == PeriodType.WEEKLY:
+                # Semana comercial del día (viernes a jueves) y, si el día es de
+                # antes del cambio, la semana antigua (lunes) de su snapshot congelado
+                starts.append((period_type, business_week.week_start_for_date(day)))
+                starts.append((period_type, moment - timedelta(days=moment.weekday())))
+            else:
+                starts.append((period_type, self.normalize_start(period_type, moment)))
+        touched = []
+        for period_type, start in starts:
             report = self.get_report(agent_id, period_type, start)
             if report is None or not report.is_locked:
                 continue
