@@ -67,10 +67,13 @@ botón suave `bg-violet-50 hover:bg-violet-100 text-violet-700`.
 **Violeta de fondo en una fila = ficha por revisar** (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §D).
 En las listas de notificaciones (Inicio, `/notifications`, campana) los avisos que
 exigen revisar la ficha (`property_review_pending`, `property_review_fixed`;
-`serialize` → `emphasis == "review"`) llevan `bg-violet-50 hover:bg-violet-100` y
-borde izquierdo `border-l-4 border-violet-400` (padding izquierdo 4 px menor:
-`pl-3 sm:pl-5`), leídos o no; sin leer, punto `bg-violet-600` en vez del azul. Chip
-tras el título (`serialize` → `label`): «Revisar ficha» `violet`; «Compradores» e
+`serialize` → `emphasis == "review"`) llevan toda la fila `bg-violet-100 hover:bg-violet-200`
+y borde izquierdo `border-l-4 border-violet-400` (padding izquierdo 4 px menor:
+`pl-3 sm:pl-5`), leídos o no; sin leer, punto `bg-violet-600` en vez del azul. Sobre
+ese fondo el icono y el chip van en blanco para no fundirse: icono tono `review`
+(`bg-white text-violet-600 ring-1 ring-violet-200`) y chip «Revisar ficha»
+`bg-white text-violet-800 ring-1 ring-violet-300` (2026-12-10, el usuario pidió
+una fila más llamativa). Chip tras el título (`serialize` → `label`): «Compradores» e
 «Inmueble nuevo» `gray` (el icono violeta ya dice que son de propiedades nuevas y
 así el chip violeta solo marca lo que hay que hacer). El resto de avisos de
 propiedades sigue sin fondo propio (azul suave sin leer, como todos). No uses el

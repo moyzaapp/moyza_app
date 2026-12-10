@@ -425,12 +425,14 @@ def test_inicio_resalta_solo_la_revision_con_su_chip(env):
     assert len(items) == 3
 
     review = by_title["Propiedad nueva: revisa la ficha"]
-    assert "bg-violet-50" in review and "border-l-4 border-violet-400" in review
+    assert "bg-violet-100 hover:bg-violet-200" in review and "border-l-4 border-violet-400" in review
     assert "bg-violet-600" in review and "bg-blue-600" not in review and "Sin leer: " in review
-    assert re.search(r'bg-violet-100 text-violet-800 ml-1[^"]*">\s*Revisar ficha\s*</span>', review)
+    # Icono y chip en blanco con borde violeta para que no se fundan con el fondo
+    assert "bg-white text-violet-600 ring-1 ring-violet-200" in review
+    assert re.search(r'bg-white text-violet-800 ring-1 ring-violet-300 ml-1[^"]*">\s*Revisar ficha\s*</span>', review)
     for key, label in (("Inmueble nuevo en MOYZA", "Inmueble nuevo"), ("PYTEST compradores", "Compradores")):
         item = by_title[key]
-        assert "bg-violet-50" not in item and "border-l-4" not in item
+        assert "bg-violet-100 hover" not in item and "border-l-4" not in item
         assert "bg-blue-50/60" in item and "bg-blue-600" in item
         assert re.search(r'bg-gray-100 text-gray-700 ml-1[^"]*">\s*' + label + r'\s*</span>', item)
     # La revisión va primero aunque sea la más antigua (prioridad del cuadro)
