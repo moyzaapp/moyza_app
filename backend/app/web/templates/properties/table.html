@@ -93,8 +93,11 @@
         <tbody>
 
             {% for property in properties %}
-
-            <tr class="border-b border-gray-100 hover:bg-gray-50">
+            {# Fila entera en violeta suave cuando la ficha está por revisar o corregida
+               pendiente de OK (mismo color que los avisos; PLAN_SEIS_CAMBIOS_DICIEMBRE.md §D,
+               ajuste 2026-12-10). «Con observaciones» mantiene solo su badge ámbar. #}
+            {% set review_row = property.review and property.status == 'Activa' and property.review.status in ('pending', 'fixed') %}
+            <tr class="border-b border-gray-100 {% if review_row %}bg-violet-100 hover:bg-violet-200{% else %}hover:bg-gray-50{% endif %}">
 
                 <td data-sort-value="{{ property.title or '' }}" class="px-3 sm:px-6 py-3 sm:py-4 text-sm">
                     {# "Registrar visita" y "Abrir en la web" junto al título, igual que en
