@@ -190,3 +190,21 @@ Desviaciones y decisiones de implementación:
   todos siguen la regla por agente.
 - MULTIEMPRESA_MOYZA_MOES.md: además de la subsección de §15, una línea en §22 y otra en §23
   remitiendo a ella (decían que la métrica iba por empresa de la visita).
+
+### Nota 2026-12-09: solo cuentan las hojas firmadas
+
+PLAN_SEIS_CAMBIOS_DICIEMBRE.md §E (hojas de visita en borrador): desde ese cambio las hojas
+de visita **solo cuentan si están firmadas** (`visit_status` `signed` o `completed`,
+`VisitStatus.COUNTED`). El filtro es `company_scope.counted_visits_filter()` y se aplica en
+`PerformanceReportService._visits_query` (contador, lupa y `refresh_visits_snapshot`) y en
+`DashboardService._visit_counts`, `_weekly_visits` y `_company_visit_count` (KPI de equipo), y
+en el feed del Inicio. La regla por agente y de cualquier empresa (D1, D3) no cambia; la fecha
+sigue siendo `created_at`.
+
+- Snapshots: los ya congelados no se recalculan en bloque; si incluían borradores, se corrigen
+  solos al recalcularse (editar agentes, quitar acompañante, borrar o **firmar** la visita).
+  Nuevo disparador de D5: al guardar la firma del cliente
+  (`api/v1/endpoints/visits.py`, `_after_signature`) se recalculan los snapshots que contienen
+  el `created_at` de la visita, porque un borrador de una semana ya congelada empieza a contar
+  al firmarse.
+- La migración `u7v8w9x0y1z2` contó todos los estados; no se toca (era la regla de entonces).

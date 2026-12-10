@@ -1,0 +1,25 @@
+{#
+  Resumen de la situación económica del comprador (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §B).
+
+  Lo incluyen la tarjeta del interesado de la alerta (alerts/detail.html) y la cabecera
+  de la ficha del comprador (buyers/detail.html):
+      {% with finance = buyer.finance %}{% include "components/buyer_finance_summary.html" %}{% endwith %}
+  Pares (etiqueta, valor) de buyer_finance_service.summary (filtro `finance_summary`),
+  solo los informados; sin ninguno no pinta nada. Textos largos (detalle de préstamos,
+  notas) a todo el ancho y con saltos de línea.
+#}
+{% set finance_rows = finance | finance_summary %}
+{% if finance_rows %}
+<section class="mt-4 pt-4 border-t border-gray-200" aria-label="Situación económica">
+    <h3 class="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-2">Situación económica</h3>
+    <dl class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2">
+        {% for label, value in finance_rows %}
+        {% set wide = label in ("Detalle de préstamos", "Notas") %}
+        <div class="min-w-0{% if wide %} sm:col-span-2{% endif %}">
+            <dt class="text-xs text-gray-500">{{ label }}</dt>
+            <dd class="text-sm text-gray-900 break-words{% if wide %} whitespace-pre-line{% endif %}">{{ value }}</dd>
+        </div>
+        {% endfor %}
+    </dl>
+</section>
+{% endif %}

@@ -14,6 +14,10 @@ empresa asignada a él (cualquier estado y fecha). Esa regla filtra con
 
 Es un documento de trabajo: cabecera en negrita, fila fija, autofiltro y
 fechas en hora de Madrid. Sin fórmulas ni estilos corporativos.
+
+Situación económica (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §B): diez columnas al
+final, tras las del perfil y sus notas (`buyer_finance_service.EXPORT_COLUMNS`),
+con los importes como número.
 """
 from datetime import date
 from datetime import datetime
@@ -41,6 +45,7 @@ from app.models.buyer import Buyer
 from app.models.buyer_search_criteria import BuyerSearchCriteria
 from app.models.property_alert import PropertyAlert
 from app.models.user import User
+from app.services import buyer_finance_service
 from app.services.buyer_matching import profile_types
 from app.services.company_scope import scope_agents
 
@@ -50,12 +55,16 @@ HEADER_FONT = Font(bold=True)
 HEADER_FILL = PatternFill(fill_type="solid", start_color="FFE5E7EB", end_color="FFE5E7EB")
 
 # (cabecera, ancho) de la hoja
-BUYER_COLUMNS = [
+_PROFILE_COLUMNS = [
     ("Fecha de alta", 17), ("Nombre", 28), ("Teléfono", 16), ("Email", 28),
     ("Agentes", 28),
     ("Tipo de negocio", 15), ("Tipo de inmueble", 22), ("Provincia", 14),
     ("Zonas/ciudades", 32), ("Presupuesto mín.", 16), ("Presupuesto máx.", 16), ("Notas", 40),
 ]
+BUYER_COLUMNS = [*_PROFILE_COLUMNS, *buyer_finance_service.export_columns()]
+# Columnas (1..) con importe: presupuestos y los importes de la situación económica
+AMOUNT_COLUMNS = {10, 11, *(len(_PROFILE_COLUMNS) + 1 + offset
+                            for offset in buyer_finance_service.EXPORT_AMOUNT_OFFSETS)}
 
 
 def utc_range(start: date, end: date) -> tuple:
@@ -199,7 +208,7 @@ def _buyer_rows(db: Session, company_id: int, since: datetime, until: datetime,
                 agent_ids: Optional[list] = None) -> list:
     query = (
         db.query(Buyer)
-        .options(selectinload(Buyer.search_criteria))
+        .options(selectinload(Buyer.search_criteria), selectinload(Buyer.finance))
         .filter(Buyer.company_id == company_id, Buyer.created_at >= since, Buyer.created_at < until)
     )
     if agent_ids:
@@ -223,6 +232,7 @@ def _buyer_rows(db: Session, company_id: int, since: datetime, until: datetime,
             _amount(criteria.min_price) if criteria else None,
             _amount(criteria.max_price) if criteria else None,
             buyer.notes or "",
+            *buyer_finance_service.export_values(buyer.finance),
         ])
     return rows
 
@@ -243,7 +253,7 @@ def build_buyers_workbook(db: Session, company, start: date, end: date,
     ws = wb.active
     ws.title = "Compradores"
     _write_sheet(ws, BUYER_COLUMNS, _buyer_rows(db, company.id, since, until, ids),
-                 date_cols={1}, amount_cols={10, 11})
+                 date_cols={1}, amount_cols=AMOUNT_COLUMNS)
 
     output = BytesIO()
     wb.save(output)

@@ -154,6 +154,7 @@
                 <dt class="text-gray-500">Captador al registrar</dt><dd class="text-gray-900">{{ r.agent.name if r.agent else "—" }}</dd>
                 <dt class="text-gray-500">Usuario del captador</dt><dd class="{{ 'text-gray-900' if facts.captador_users else 'text-red-700 font-medium' }}">{{ (facts.captador_users | map(attribute="email") | join(", ")) if facts.captador_users else "sin usuario activo en la app" }}</dd>
                 <dt class="text-gray-500">Aviso al captador</dt><dd class="{{ 'text-gray-900' if r.notified_at else 'text-red-700' }}">{{ (r.notified_at | madrid_dt) if r.notified_at else ("no procede" if r.status == 'skipped' else "sin aviso") }}</dd>
+                <dt class="text-gray-500">Avisados (inmueble nuevo)</dt><dd class="text-gray-900 tabular-nums">{{ new_notified }} {{ "agente" if new_notified == 1 else "agentes" }}{% if new_notified %} · {{ new_read }} leídos{% endif %}</dd>
                 <dt class="text-gray-500">Recordatorio</dt><dd class="text-gray-900">{{ (r.reminded_at | madrid_dt) if r.reminded_at else "—" }}</dd>
                 <dt class="text-gray-500">«Revisar» del captador</dt><dd class="text-gray-900">{{ (r.flagged_at | madrid_dt) if r.flagged_at else "—" }}{% if r.rounds %} · {{ r.rounds }} veces{% endif %}</dd>
                 {% if r.agent_comment %}<dt class="text-gray-500">Comentario</dt><dd class="text-amber-800">{{ r.agent_comment }}</dd>{% endif %}
@@ -174,6 +175,15 @@
                 {% endfor %}
             </ul>
             {% else %}<p class="mt-1 text-xs text-gray-500">Ninguno.</p>{% endif %}
+
+            <h3 class="mt-4 text-sm font-semibold text-gray-900">Avisos de inmueble nuevo a los agentes <span class="text-gray-500 font-medium tabular-nums">· {{ new_notifications | length }}</span></h3>
+            {% if new_notifications %}
+            <ul class="mt-1 text-xs text-gray-700 space-y-1">
+                {% for n in new_notifications %}
+                <li class="break-words">{{ n.created_at | madrid_dt }} · {{ n.user.email if n.user else "?" }} · {{ n.company.name if n.company else "" }} · {% if n.read_at %}<span class="text-green-700">leído {{ n.read_at | madrid_dt }}</span>{% else %}<span class="text-amber-700">sin leer</span>{% endif %}</li>
+                {% endfor %}
+            </ul>
+            {% else %}<p class="mt-1 text-xs text-gray-500">Ninguno. Se crean al detectar la propiedad (activa y no histórica), uno por agente activo de las dos empresas salvo el captador{% if not settings.new_notify_enabled %}; el aviso está desactivado (PROPERTY_NEW_NOTIFY_ENABLED){% endif %}.</p>{% endif %}
 
             <h3 class="mt-4 text-sm font-semibold text-gray-900">Avisos de compradores compatibles a los agentes <span class="text-gray-500 font-medium tabular-nums">· {{ match_notifications | length }}</span></h3>
             {% if match_notifications %}

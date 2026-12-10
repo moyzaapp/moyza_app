@@ -21,6 +21,8 @@ from datetime import timedelta
 from typing import Iterable
 from typing import Optional
 
+from sqlalchemy import and_
+from sqlalchemy import case
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -65,13 +67,28 @@ class NotificationKind:
     # propiedad (y empresa de la alerta) al darle el OK
     # (PLAN_COMPRADORES_COMPATIBLES_PROPIEDAD_NUEVA.md §4.4; lo emite property_match_service)
     PROPERTY_MATCH = "property_match"
+    # Inmueble nuevo: a todos los agentes activos de las dos empresas (salvo el
+    # captador) al detectarlo, uno por propiedad y agente, en una empresa del
+    # destinatario (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §C; lo emite property_review_service)
+    PROPERTY_NEW = "property_new"
     # Reserva de compradores (PLAN_RESERVA_COMPRADORES.md D5): «¿Sigue
     # buscando?» a los N días sin cruces; lo emite alert_reserve_service
     BUYER_RESERVE_REVIEW = "buyer_reserve_review"
 
     # Los avisos de propiedades nuevas (violet) van en su propio cuadro del
     # Inicio del agente, separados de «Novedades»
-    PROPERTY_KINDS = (PROPERTY_REVIEW_PENDING, PROPERTY_REVIEW_FIXED, PROPERTY_MATCH)
+    PROPERTY_KINDS = (PROPERTY_REVIEW_PENDING, PROPERTY_REVIEW_FIXED, PROPERTY_MATCH, PROPERTY_NEW)
+    # Los que exigen revisar la ficha: fondo violeta y borde izquierdo en la
+    # lista, y van delante de los demás sin leer en el cuadro del Inicio
+    # (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §D)
+    REVIEW_KINDS = (PROPERTY_REVIEW_PENDING, PROPERTY_REVIEW_FIXED)
+    # Chip tras el título, solo en los avisos de propiedades (§D, decisión 2)
+    LABELS = {
+        PROPERTY_REVIEW_PENDING: "Revisar ficha",
+        PROPERTY_REVIEW_FIXED: "Revisar ficha",
+        PROPERTY_MATCH: "Compradores",
+        PROPERTY_NEW: "Inmueble nuevo",
+    }
 
     # Icono (dashboard/components/icons.html) y tono por tipo
     STYLES = {
@@ -89,12 +106,23 @@ class NotificationKind:
         PROPERTY_REVIEW_PENDING: ("clipboard", "violet"),
         PROPERTY_REVIEW_FIXED: ("clipboard", "violet"),
         PROPERTY_MATCH: ("users", "violet"),
+        PROPERTY_NEW: ("home", "violet"),
         BUYER_RESERVE_REVIEW: ("user", "amber"),
     }
 
     @classmethod
     def style(cls, kind: str) -> tuple:
         return cls.STYLES.get(kind, ("bell", "gray"))
+
+    @classmethod
+    def emphasis(cls, kind: str) -> Optional[str]:
+        """"review" si el aviso exige revisar la ficha; None en el resto."""
+        return "review" if kind in cls.REVIEW_KINDS else None
+
+    @classmethod
+    def label(cls, kind: str) -> Optional[str]:
+        """Texto del chip del aviso (solo `PROPERTY_KINDS`) o None."""
+        return cls.LABELS.get(kind)
 
 
 # ---------------------------------------------------------------------------
@@ -115,6 +143,38 @@ def users_for_agent(db: Session, agent: Optional[Agent]) -> list:
         .order_by(User.id)
         .all()
     )
+
+
+def active_agent_users(db: Session) -> list:
+    """[(usuario, [ids de empresa])] de los usuarios activos con rol agente.
+
+    Los ids son las empresas activas que el usuario ve en la app (las mismas
+    que usan la campana y el Inicio: `get_allowed_companies`), con su empresa
+    principal primero. Sin admins ni usuarios de baja. Para los avisos a todo
+    el equipo (`property_new`, PLAN_SEIS_CAMBIOS_DICIEMBRE.md §C).
+    """
+    from app.web.dependencies.company import get_allowed_companies
+    from app.web.dependencies.company import resolve_primary_company
+
+    users = (
+        db.query(User)
+        .join(Role, Role.id == User.role_id)
+        .filter(func.lower(Role.name) == "agent", User.is_active.isnot(False))
+        .order_by(User.id)
+        .all()
+    )
+    result = []
+    for user in users:
+        allowed = get_allowed_companies(user, db)
+        if not allowed:
+            continue
+        primary = resolve_primary_company(user, allowed)
+        ids = [c.id for c in allowed]
+        if primary is not None and primary.id in ids:
+            ids.remove(primary.id)
+            ids.insert(0, primary.id)
+        result.append((user, ids))
+    return result
 
 
 def admins_of_company(db: Session, company_id: int) -> list:
@@ -247,8 +307,14 @@ def _visit_url(visit) -> str:
     return "/visits"
 
 
-def notify_visit_created(db: Session, visit, actor=None) -> list:
-    """Alta de visita: al captador si no participó y al acompañante.
+def notify_visit_signed(db: Session, visit, actor=None) -> list:
+    """Hoja de visita firmada: al captador si no participó y al acompañante.
+
+    Antes se avisaba al crear la visita (`notify_visit_created`); desde
+    PLAN_SEIS_CAMBIOS_DICIEMBRE.md §E se avisa al guardar la firma del
+    cliente (o al completar el alta antigua sin ficha), con los mismos
+    textos: un borrador no avisa a nadie. Para no repetir, usar
+    `notify_visit_signed_once`.
 
     `visit_on_my_property`: el captador no es ni el principal ni el acompañante.
     Va a la empresa de la propiedad (la del captador), con la ficha de su
@@ -296,6 +362,52 @@ def notify_visit_created(db: Session, visit, actor=None) -> list:
         db.rollback()
         logger.exception("No se pudieron crear las notificaciones de la visita %s", getattr(visit, "id", None))
         return []
+
+
+# Auditoría de la visita: ya se mandó «Visita en tu propiedad» / acompañante
+VISIT_SIGNED_NOTIFIED_EVENT = "signed_notified"
+
+
+def notify_visit_signed_once(db: Session, visit, actor=None, request=None) -> list:
+    """`notify_visit_signed` una sola vez por visita.
+
+    Lo marca el evento de auditoría `signed_notified` (no hay columna): si ya
+    existe no se avisa de nuevo (una segunda firma, un reintento). Nunca
+    rompe la firma: los errores quedan en el log.
+    """
+    from app.models.visit_audit_log import VisitAuditLog
+    from app.services.visit_audit_service import log_visit_event
+
+    try:
+        already = (
+            db.query(VisitAuditLog.id)
+            .filter(
+                VisitAuditLog.visit_id == visit.id,
+                VisitAuditLog.event_type == VISIT_SIGNED_NOTIFIED_EVENT,
+            )
+            .first()
+        )
+    except Exception:
+        db.rollback()
+        logger.exception("No se pudo comprobar el aviso de la visita firmada %s", getattr(visit, "id", None))
+        return []
+    if already is not None:
+        return []
+
+    created = notify_visit_signed(db, visit, actor=actor)
+    try:
+        log_visit_event(
+            visit=visit,
+            event_type=VISIT_SIGNED_NOTIFIED_EVENT,
+            db=db,
+            request=request,
+            user_id=getattr(actor, "id", None),
+            event_data={"notifications": len(created)},
+        )
+    except Exception:
+        db.rollback()
+        logger.exception("No se pudo registrar el aviso de la visita firmada %s", getattr(visit, "id", None))
+    return created
 
 
 def notify_visit_completed(db: Session, visit, actor=None, sent: bool = True) -> list:
@@ -631,11 +743,25 @@ def unread_count(db: Session, user_id: int, company_id, kinds=None, exclude_kind
     return _by_kinds(query, kinds, exclude_kinds).count()
 
 
-def recent(db: Session, user_id: int, company_id, limit: int = 8, kinds=None, exclude_kinds=None) -> list:
-    """Las últimas `limit`, con las no leídas primero."""
+def recent(db: Session, user_id: int, company_id, limit: int = 8, kinds=None, exclude_kinds=None,
+           priority_kinds=None) -> list:
+    """Las últimas `limit`, con las no leídas primero.
+
+    `priority_kinds`: entre las no leídas, esos tipos van delante del resto (el
+    cuadro «Propiedades nuevas» del Inicio pone las revisiones de ficha antes
+    que los «Inmueble nuevo» y los de compradores, para que no se queden fuera
+    del cuadro; PLAN_SEIS_CAMBIOS_DICIEMBRE.md §D). Las leídas siguen por fecha.
+    """
+    order = [Notification.read_at.isnot(None)]
+    if priority_kinds:
+        order.append(case(
+            (and_(Notification.read_at.is_(None), Notification.kind.in_(list(priority_kinds))), 0),
+            else_=1,
+        ))
+    order.append(Notification.created_at.desc())
     return (
         _by_kinds(_scoped(db, user_id, company_id), kinds, exclude_kinds)
-        .order_by(Notification.read_at.isnot(None), Notification.created_at.desc())
+        .order_by(*order)
         .limit(limit)
         .all()
     )
@@ -683,6 +809,10 @@ def serialize(notification: Notification, with_company: bool = False) -> dict:
     `with_company`: añade `company` ({name, primary_color}) para el distintivo
     de empresa cuando el usuario ve varias a la vez (vista unificada); si no,
     `company` es None.
+    `emphasis`: "review" en los avisos que exigen revisar la ficha (fondo
+    violeta y borde izquierdo); None en el resto. `label`: texto del chip
+    tras el título en los avisos de propiedades; None en el resto
+    (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §D).
     """
     icon, tone = NotificationKind.style(notification.kind)
     company = notification.company if with_company else None
@@ -694,6 +824,8 @@ def serialize(notification: Notification, with_company: bool = False) -> dict:
         "url": f"/notifications/{notification.id}/open",
         "icon": icon,
         "tone": tone,
+        "emphasis": NotificationKind.emphasis(notification.kind),
+        "label": NotificationKind.label(notification.kind),
         "created_at": notification.created_at.isoformat() + "Z" if notification.created_at else None,
         "when": _madrid_label(notification.created_at),
         "read": notification.read_at is not None,

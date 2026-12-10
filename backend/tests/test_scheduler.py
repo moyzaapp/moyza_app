@@ -3,6 +3,7 @@ Tests para el scheduler de tareas automáticas.
 """
 import pytest
 from unittest.mock import Mock, patch
+from datetime import date
 from datetime import datetime
 
 from app.jobs.scheduler import check_automatic_reports
@@ -107,12 +108,16 @@ from app.jobs.scheduler import freeze_yearly_reports  # noqa: E402
 
 
 @pytest.mark.parametrize("job, now, expected", [
-    # Lunes 00:01 -> semana anterior completa
-    (freeze_weekly_reports, datetime(2026, 10, 12, 0, 1),
-     ("WEEKLY", datetime(2026, 10, 5), datetime(2026, 10, 11, 23, 59, 59))),
-    # Semana que cruza el año
-    (freeze_weekly_reports, datetime(2026, 1, 5, 0, 1),
-     ("WEEKLY", datetime(2025, 12, 29), datetime(2026, 1, 4, 23, 59, 59))),
+    # Semana comercial (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §A): viernes 14:01 Madrid
+    # (12:01 UTC en verano) -> la semana de viernes 14:00 a viernes 13:59:59
+    (freeze_weekly_reports, datetime(2026, 10, 16, 12, 1),
+     ("WEEKLY", datetime(2026, 10, 9, 12, 0), datetime(2026, 10, 16, 11, 59, 59))),
+    # Semana que cruza el año (invierno: 14:00 Madrid = 13:00 UTC)
+    (freeze_weekly_reports, datetime(2026, 1, 2, 13, 1),
+     ("WEEKLY", datetime(2025, 12, 26, 13, 0), datetime(2026, 1, 2, 12, 59, 59))),
+    # Semana del cambio de hora de octubre: dura 169 horas
+    (freeze_weekly_reports, datetime(2026, 10, 30, 13, 1),
+     ("WEEKLY", datetime(2026, 10, 23, 12, 0), datetime(2026, 10, 30, 12, 59, 59))),
     (freeze_monthly_reports, datetime(2026, 10, 1, 0, 1),
      ("MONTHLY", datetime(2026, 9, 1), datetime(2026, 9, 30, 23, 59, 59))),
     # Enero congela diciembre del año anterior
@@ -157,8 +162,11 @@ def test_job_anual_registrado(monkeypatch):
     assert yearly.args == (sched.freeze_yearly_reports, "cron")
     assert {k: yearly.kwargs[k] for k in ("month", "day", "hour", "minute")} == \
         {"month": 1, "day": 1, "hour": 0, "minute": 1}
-    # Los jobs semanal y mensual siguen igual
-    assert jobs["freeze_weekly_reports"].kwargs["day_of_week"] == "mon"
+    # El semanal, al empezar la semana comercial: viernes 14:01 hora de Madrid
+    weekly = jobs["freeze_weekly_reports"].kwargs
+    assert {k: weekly[k] for k in ("day_of_week", "hour", "minute", "timezone")} == \
+        {"day_of_week": "fri", "hour": 14, "minute": 1, "timezone": "Europe/Madrid"}
+    # El mensual sigue igual
     assert jobs["freeze_monthly_reports"].kwargs["day"] == 1
     fake.start.assert_called_once()
 
@@ -196,13 +204,19 @@ def db_connection():
 
 
 def test_freeze_semanal_real_por_empresa(db_connection):
-    """El job semanal congela, con fecha fija, un snapshot por empresa con su desglose."""
+    """El job semanal congela, con fecha fija, un snapshot por empresa con su desglose.
+
+    Semana comercial (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §A): el viernes 14 mar 2025
+    a las 14:01 de Madrid (13:01 UTC) congela la semana del viernes 7 mar 14:00
+    al viernes 14 mar 13:59:59. Las captaciones son registros manuales
+    (`closings`, fecha sin hora): cuentan de viernes 7 a jueves 13.
+    """
     from sqlalchemy.orm import Session
 
     from app.models.agent import Agent
     from app.models.agent_performance_report import AgentPerformanceReport
+    from app.models.closing import Closing
     from app.models.company import Company
-    from app.models.property import Property
     from app.services.performance_report_service import PerformanceReportService
 
     def session():
@@ -215,25 +229,27 @@ def test_freeze_semanal_real_por_empresa(db_connection):
     agent.companies.extend([moyza, moes])
     db.add(agent)
     db.flush()
+
+    def captacion(company, business_type, day):
+        return Closing(company_id=company.id, agent_id=agent.id, kind="captacion",
+                       business_type=business_type, closed_on=day)
+
     db.add_all([
-        Property(title="PYTEST-FREEZE V", company_id=moyza.id, agent_id=agent.id,
-                 business_type="Venta", market_entry_date=datetime(2025, 3, 4)),
-        Property(title="PYTEST-FREEZE A", company_id=moyza.id, agent_id=agent.id,
-                 business_type="Alquiler", market_entry_date=datetime(2025, 3, 9, 23, 0)),
-        Property(title="PYTEST-FREEZE MOES", company_id=moes.id, agent_id=agent.id,
-                 business_type="Venta", market_entry_date=datetime(2025, 3, 5)),
-        # Fuera de la semana (lunes siguiente)
-        Property(title="PYTEST-FREEZE FUERA", company_id=moyza.id, agent_id=agent.id,
-                 business_type="Venta", market_entry_date=datetime(2025, 3, 10)),
+        captacion(moyza, "Venta", date(2025, 3, 7)),       # viernes de inicio: cuenta
+        captacion(moyza, "Alquiler", date(2025, 3, 13)),   # jueves: último día
+        captacion(moes, "Venta", date(2025, 3, 10)),
+        # Fuera de la semana: el jueves anterior y el viernes siguiente
+        captacion(moyza, "Venta", date(2025, 3, 6)),
+        captacion(moyza, "Venta", date(2025, 3, 14)),
     ])
     db.commit()
     agent_id, moyza_id, moes_id = agent.id, moyza.id, moes.id
-    expected_moyza = PerformanceReportService(db, moyza_id).calculate_metrics(
-        agent_id, datetime(2025, 3, 3), datetime(2025, 3, 9, 23, 59, 59))
+    start, end = datetime(2025, 3, 7, 13, 0), datetime(2025, 3, 14, 12, 59, 59)
+    expected_moyza = PerformanceReportService(db, moyza_id).calculate_metrics(agent_id, start, end)
     db.close()
 
     with patch("app.jobs.scheduler.SessionLocal", session):
-        freeze_weekly_reports(now=datetime(2025, 3, 10, 0, 1))
+        freeze_weekly_reports(now=datetime(2025, 3, 14, 13, 1))
 
     db = session()
     reports = {
@@ -242,7 +258,7 @@ def test_freeze_semanal_real_por_empresa(db_connection):
     }
     assert set(reports) == {moyza_id, moes_id}
     r = reports[moyza_id]
-    assert r.period_start == datetime(2025, 3, 3) and r.is_locked
+    assert (r.period_start, r.period_end) == (start, end) and r.is_locked
     assert (r.captaciones_crm, r.captaciones_venta, r.captaciones_alquiler) == (2, 1, 1)
     assert PerformanceReportService.report_metrics(r) == expected_moyza
     assert reports[moes_id].captaciones_crm == 1

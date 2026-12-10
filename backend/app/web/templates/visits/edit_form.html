@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% import "components/phone_macros.html" as phone %}
+{% import "components/ui_macros.html" as ui %}
 
 {% block title %}
 Editar visita
@@ -8,7 +9,7 @@ Editar visita
 {% block content %}
 
 {# Una visita sin firmar (borrador / vista previa) se edita desde el preview y vuelve a él #}
-{% set back_url = '/visits/preview/' ~ visit.id if visit.visit_status in ('draft', 'preview') else '/visits' %}
+{% set back_url = '/visits/preview/' ~ visit.id if visit.is_unsigned else '/visits' %}
 
 <div class="flex items-start justify-between gap-6 mb-8">
 
@@ -18,7 +19,7 @@ Editar visita
             href="{{ back_url }}"
             class="text-sm text-gray-500 hover:text-gray-700"
         >
-            {% if visit.visit_status in ('draft', 'preview') %}← Volver a la vista previa{% else %}← Volver a visitas{% endif %}
+            {% if visit.is_unsigned %}← Volver a la vista previa{% else %}← Volver a visitas{% endif %}
         </a>
 
         <h1 class="text-3xl font-bold text-gray-800 mt-2">
@@ -32,6 +33,15 @@ Editar visita
     </div>
 
 </div>
+
+{# Borrador (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §E): aún no cuenta ni avisó a nadie #}
+{% if visit.is_unsigned %}
+<div class="mb-4 sm:mb-6">
+    {% call ui.banner("Sin firmar: el cliente aún no ha firmado", "amber", text="La hoja está en borrador. No cuenta en las visitas ni avisa al captador hasta que el cliente la firme.") %}
+        {{ ui.button("Continuar y firmar", "warning", href="/visits/preview/" ~ visit.id, full_mobile=True) }}
+    {% endcall %}
+</div>
+{% endif %}
 
 <div class="bg-white rounded-2xl border border-gray-200 p-6">
 
@@ -310,21 +320,27 @@ Editar visita
 
         </div>
 
-        <div class="md:col-span-2 flex justify-end gap-3">
-
-            <a
-                href="{{ back_url }}"
-                class="px-5 py-3 rounded-xl border border-gray-300 hover:bg-gray-50 transition-colors font-medium"
-            >
-                Cancelar
-            </a>
+        {# Primario primero en el HTML (tecla Intro); en un borrador, «Guardar y firmar después»
+           guarda sin pasar por la vista previa y vuelve al listado (§E) #}
+        <div class="md:col-span-2 flex flex-col sm:flex-row-reverse sm:justify-start gap-3">
 
             <button
                 type="submit"
                 class="bg-black text-white px-5 py-3 rounded-xl hover:bg-gray-800 transition-colors font-medium"
             >
-                Guardar cambios
+                {% if visit.is_unsigned %}Guardar y firmar{% else %}Guardar cambios{% endif %}
             </button>
+
+            {% if visit.is_unsigned %}
+            {{ ui.button("Guardar y firmar después", "secondary", type="submit", attrs='name="action" value="draft"', extra="py-3") }}
+            {% endif %}
+
+            <a
+                href="{{ back_url }}"
+                class="px-5 py-3 rounded-xl border border-gray-300 hover:bg-gray-50 transition-colors font-medium text-center"
+            >
+                Cancelar
+            </a>
 
         </div>
 

@@ -14,6 +14,7 @@ from typing import Optional, Dict, Any
 from fastapi import Request
 from sqlalchemy.orm import Session
 
+from app.core.constants import VisitStatus
 from app.models.property_visit import PropertyVisit
 from app.models.visit_audit_log import VisitAuditLog
 
@@ -213,7 +214,7 @@ def validate_visit_compliance(visit: PropertyVisit) -> Dict[str, Any]:
         warnings.append("No se registró IP de captura de firma")
 
     # Verificar estado
-    if visit.visit_status != 'completed':
+    if visit.visit_status != VisitStatus.COMPLETED:
         warnings.append(f"Visita en estado '{visit.visit_status}', no completada")
 
     # Verificar audit trail

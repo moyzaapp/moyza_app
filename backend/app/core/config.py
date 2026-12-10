@@ -119,6 +119,18 @@ class Settings:
     # el CRM) tiene más de N días es una carga histórica, no una propiedad
     # nueva: queda `skipped` sin avisar. Sin fecha se trata como nueva.
     PROPERTY_REVIEW_MAX_AGE_DAYS: int = int(os.getenv("PROPERTY_REVIEW_MAX_AGE_DAYS", "15"))
+    # Aviso «Inmueble nuevo» a todos los agentes activos de las dos empresas
+    # (salvo el captador) en la misma pasada que el aviso de revisión
+    # (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §C). Depende también de
+    # PROPERTY_REVIEW_ENABLED: sin registro de propiedades nuevas no hay aviso.
+    PROPERTY_NEW_NOTIFY_ENABLED: bool = os.getenv("PROPERTY_NEW_NOTIFY_ENABLED", "true").lower() in {"1", "true", "yes", "on"}
+
+    # Semana comercial (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §A): empieza el día
+    # WEEK_START_WEEKDAY (0 = lunes … 4 = viernes) a la hora WEEK_START_HOUR,
+    # siempre en hora de Madrid. Por defecto, de viernes 14:00 a viernes 14:00.
+    # El cron de congelación semanal (jobs/scheduler.py) lee los mismos valores.
+    WEEK_START_WEEKDAY: int = int(os.getenv("WEEK_START_WEEKDAY", "4"))
+    WEEK_START_HOUR: int = int(os.getenv("WEEK_START_HOUR", "14"))
 
     # Correo de bienvenida con credenciales al crear un usuario
     WELCOME_EMAIL_ENABLED: bool = os.getenv("WELCOME_EMAIL_ENABLED", "true").lower() in {"1", "true", "yes", "on"}

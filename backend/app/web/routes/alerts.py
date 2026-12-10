@@ -66,6 +66,7 @@ from app.services.alert_duplicate_service import (
     append_note,
 )
 from app.services import buyer_matching
+from app.services import buyer_finance_service
 from app.services.company_service import branding_for
 from app.services import alert_assignment_service as assignment
 from app.services import alert_reserve_service as reserve_svc
@@ -2449,8 +2450,22 @@ async def save_alert_search_profile(
                       f"Faltan datos del perfil: {buyer_matching.missing_profile_text(missing)}")
             return response
     elif not new_operation:
-        # Perfil opcional sin ningún dato ni cambio de operación: nada que guardar
+        # Perfil opcional sin ningún dato ni cambio de operación: del perfil no se
+        # guarda nada, pero la situación económica (datos de la persona,
+        # PLAN_SEIS_CAMBIOS_DICIEMBRE.md §B) sí, sin seguimiento
         response = RedirectResponse(url=f"/alerts/{alert_id}?step=proposal#propuesta", status_code=302)
+        try:
+            finance_changed = buyer_finance_service.store_from_form(db, buyer, form_data)
+            if finance_changed:
+                db.commit()
+        except Exception:
+            db.rollback()
+            logger.exception("Error guardando la situación económica: alert_id=%s", alert_id)
+            set_flash(response, "error", "Ocurrió un error al guardar la situación económica")
+            return response
+        if finance_changed:
+            set_flash(response, "success", f"Situación económica de {buyer.name} guardada; el perfil sigue vacío")
+            return response
         set_flash(response, "info",
                   f"No se ha guardado nada: el perfil de {buyer.name} está vacío y es opcional"
                   + (f" en {alert.business_type.lower()}" if alert.business_type else ""))
@@ -2472,6 +2487,9 @@ async def save_alert_search_profile(
             criteria = _sync_profile_operation(alert, now)
             action_type = FollowUpActionType.PERFIL_GUARDADO
             note = operation_line
+        # Situación económica del mismo formulario (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §B):
+        # no entra en el cruce ni en la nota del seguimiento
+        buyer_finance_service.store_from_form(db, buyer, form_data, now)
 
         db.add(AlertFollowUp(
             alert_id=alert.id,
@@ -3432,11 +3450,14 @@ async def add_follow_up(
     # Contactado: el perfil (y la operación) viajan en el mismo formulario
     profile_values = None
     new_operation = None
+    # Formulario con la situación económica (bloque del perfil; PLAN_SEIS_CAMBIOS_DICIEMBRE.md §B)
+    finance_form = None
     # Alquiler: «Contactado» no lleva perfil (buyer_matching.profile_applies);
     # los campos que llegaran se ignoran y no se exige ni se guarda nada
     if (_can_hold_profile(alert) and action_type == FollowUpActionType.CONTACTADO
             and buyer_matching.profile_applies(alert.business_type)):
-        values = _profile_values(await request.form(), notes_field="profile_notes")
+        finance_form = await request.form()
+        values = _profile_values(finance_form, notes_field="profile_notes")
 
         # Operación elegida en el perfil (si cambia, cambia la de la alerta). Se
         # lee antes que los mínimos: la obligatoriedad va con la operación pedida
@@ -3487,6 +3508,8 @@ async def add_follow_up(
             profile_line = buyer_matching.profile_note(criteria)
         elif new_operation:
             _sync_profile_operation(alert, datetime.utcnow())
+        # Situación económica del bloque del perfil (fuera de la nota del seguimiento)
+        buyer_finance_service.store_from_form(db, alert.buyer, finance_form)
         if operation_line or profile_line:
             notes = _join_note(notes, operation_line, profile_line)
 
@@ -4315,6 +4338,8 @@ async def save_search_criteria(
             db.add(criteria)
 
         buyer_matching.apply_profile(criteria, **profile)
+        # Situación económica del mismo formulario (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §B)
+        buyer_finance_service.store_from_form(db, buyer, form_data)
 
         db.commit()
 

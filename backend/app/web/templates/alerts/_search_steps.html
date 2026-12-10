@@ -150,7 +150,8 @@
                obligatorio) y, si es opcional, en cuanto rellena algún dato #}
             {{ search_profile_fields(criteria, location, property_types,
                                      alert_operation=(alert.business_type or ""), prefix="sp",
-                                     required_operations=profile_required_operations, minimums_if_filled=True) }}
+                                     required_operations=profile_required_operations, minimums_if_filled=True,
+                                     finance=(alert.buyer.finance if alert.buyer else none)) }}
             <div class="mt-6 flex justify-end">
                 {{ ui.button("Guardar perfil y ver propiedades", "primary", type="submit", full_mobile=True) }}
             </div>

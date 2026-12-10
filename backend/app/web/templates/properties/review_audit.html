@@ -167,7 +167,10 @@
                             {% endif %}
                         </td>
                         <td class="px-4 py-3 min-w-[9rem]">
-                            <p class="text-gray-900 tabular-nums">{{ row.match_notifications | length }} <span class="text-xs text-gray-500">compradores</span></p>
+                            {# «Inmueble nuevo» a todos los agentes (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §C) #}
+                            <p class="text-gray-900 tabular-nums">Avisados: {{ row.new_notified }} <span class="text-xs text-gray-500">{{ "agente" if row.new_notified == 1 else "agentes" }}</span></p>
+                            {% if row.new_notified %}<p class="text-xs text-gray-500">{{ row.new_read }} leídos</p>{% endif %}
+                            <p class="text-gray-900 tabular-nums mt-1">{{ row.match_notifications | length }} <span class="text-xs text-gray-500">compradores</span></p>
                             <p class="text-xs text-gray-500">{{ row.match_read }} leídos</p>
                             <p class="text-gray-900 tabular-nums mt-1">{{ row.review_notifications | length }} <span class="text-xs text-gray-500">de revisión</span></p>
                         </td>

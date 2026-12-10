@@ -89,8 +89,10 @@ async def dashboard(
         if agent is not None and in_company(agent, company_ids):
             home = svc.agent_home(agent, week=week, month=month)
             # Novedades: notificaciones in-app del usuario en sus empresas. Las de
-            # propiedades nuevas (revisión y compradores compatibles, violet) van
-            # en su propio cuadro para no mezclarse con el resto.
+            # propiedades nuevas (revisión, compradores compatibles e inmueble nuevo, violet) van
+            # en su propio cuadro para no mezclarse con el resto. En ese cuadro las
+            # revisiones de ficha sin leer van delante de los demás sin leer, para
+            # que muchos «Inmueble nuevo» no las dejen fuera (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §D).
             with_company = svc.is_multi
             property_kinds = notifications.NotificationKind.PROPERTY_KINDS
             home.update({
@@ -105,7 +107,8 @@ async def dashboard(
                 "property_news": [
                     notifications.serialize(n, with_company=with_company)
                     for n in notifications.recent(db, current_user.id, company_ids, DashboardThresholds.NEWS_LIMIT,
-                                                  kinds=property_kinds)
+                                                  kinds=property_kinds,
+                                                  priority_kinds=notifications.NotificationKind.REVIEW_KINDS)
                 ],
                 "property_news_unread": notifications.unread_count(db, current_user.id, company_ids,
                                                                    kinds=property_kinds),

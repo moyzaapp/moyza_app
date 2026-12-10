@@ -7,6 +7,9 @@
   usuario, o se ven varias) y solo enlaza a su ficha si es de sus empresas.
   Las visitas a propiedades externas (sin propiedad del inventario) se pintan
   con `visit.subject` y llevan el distintivo "Externa"; no enlazan a ninguna ficha.
+  Borradores (`draft` / `preview`, PLAN_SEIS_CAMBIOS_DICIEMBRE.md §E): badge
+  «Borrador» bajo la fecha y «Continuar» (vista previa y firma) en lugar de
+  «Generar PDF».
 #}
 {% import "components/ui_macros.html" as ui %}
 <div class="bg-white rounded-2xl border border-gray-200 overflow-hidden shadow-sm">
@@ -61,6 +64,9 @@
 
                     <td class="px-4 sm:px-6 py-3 sm:py-4 text-xs sm:text-sm text-gray-700 whitespace-nowrap">
                         {{ visit.created_at | madrid_dt('%d/%m/%Y %H:%M') if visit.created_at else '-' }}
+                        {% if visit.is_unsigned %}
+                        <div class="mt-1">{{ ui.badge(VisitStatus.DRAFT_BADGE_LABEL, VisitStatus.DRAFT_BADGE_TONE, dot=True, extra="whitespace-nowrap") }}</div>
+                        {% endif %}
                     </td>
 
                     <td class="px-4 sm:px-6 py-3 sm:py-4 text-xs sm:text-sm text-gray-700">
@@ -154,6 +160,20 @@
                     <td class="px-4 sm:px-6 py-3 sm:py-4 text-xs sm:text-sm">
                         <div class="flex items-center justify-center gap-2 whitespace-nowrap">
 
+                            {% if visit_editable and visit.is_unsigned %}
+                            <!-- Continuar: vista previa, aceptación y firma del cliente -->
+                            <a
+                                href="/visits/preview/{{ visit.id }}"
+                                class="bg-amber-50 text-amber-800 border border-amber-200 px-3 sm:px-4 py-2 rounded-lg hover:bg-amber-100 transition-colors text-xs sm:text-sm font-medium flex items-center gap-1"
+                                title="Continuar: el cliente revisa y firma la hoja"
+                            >
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M13.5 4.5 21 12m0 0-7.5 7.5M21 12H3" />
+                                </svg>
+                                <span>Continuar</span>
+                            </a>
+                            {% endif %}
+
                             {% if visit_editable %}
                             <!-- Editar -->
                             <a
@@ -181,8 +201,8 @@
                                     </svg>
                                     <span class="hidden sm:inline">Descargar</span>
                                 </a>
-                            {% elif visit_editable %}
-                                <!-- Generar PDF -->
+                            {% elif visit_editable and not visit.is_unsigned %}
+                                <!-- Generar PDF (un borrador se continúa y se firma) -->
                                 <form action="/visits/{{ visit.id }}/generate-pdf" method="POST" class="inline-block">
                                     <button
                                         type="submit"
@@ -233,7 +253,13 @@
                         <svg xmlns="http://www.w3.org/2000/svg" class="h-10 sm:h-12 w-10 sm:w-12 mx-auto mb-3 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />
                         </svg>
-                        {% if visit_filter == 'externas' %}
+                        {% if status_filter == VisitStatus.FILTER_DRAFT %}
+                        <p class="text-xs sm:text-sm font-medium">No hay hojas en borrador</p>
+                        <p class="text-xs text-gray-500 mt-1">Todas las hojas de visita están firmadas</p>
+                        {% elif status_filter == VisitStatus.FILTER_SIGNED %}
+                        <p class="text-xs sm:text-sm font-medium">No hay hojas firmadas con estos filtros</p>
+                        <p class="text-xs text-gray-500 mt-1">Prueba con «Estado: Todas»</p>
+                        {% elif visit_filter == 'externas' %}
                         <p class="text-xs sm:text-sm font-medium">No hay visitas a propiedades externas</p>
                         <p class="text-xs text-gray-500 mt-1">Regístralas desde "Registrar visita" → "Visita a una propiedad externa"</p>
                         {% else %}

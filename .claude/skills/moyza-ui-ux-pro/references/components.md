@@ -103,6 +103,12 @@ Sin sombra. Si la tarjeta es clicable entera, es un `<a class="block ... hover:b
 
 - Números a la derecha con `tabular-nums`; texto a la izquierda; badges centrados.
 - Fila sin leer o destacada: `bg-blue-50/60` en el `<tr>`.
+- Lista de notificaciones: macro `notification_item` de
+  `dashboard/components/notification_item.html` (la campana, `static/js/notifications.js`,
+  pinta el mismo HTML). Aviso de ficha por revisar (`n.emphasis == "review"`): fila
+  `bg-violet-50 hover:bg-violet-100 border-l-4 border-violet-400` y punto `bg-violet-600`;
+  chip `n.label` con `ui.badge` tras el título (`violet` en la revisión, `gray` en el resto).
+  Detalle en `tokens.md`.
 - Scroll vertical interno solo si la lista no pagina: `max-h-[60vh] overflow-y-auto` en el envoltorio y `sticky top-0 bg-gray-50` en los `th`.
 - Listados largos (más de 50 filas): paginar en servidor, no `max-h`.
 - Alternativa móvil para tablas con muchas columnas: lista de tarjetas con `block lg:hidden` + tabla `hidden lg:block` (patrón de `auth/home.html`). Vale la pena en Propiedades y Compradores.

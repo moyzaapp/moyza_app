@@ -29,16 +29,18 @@ class TestPeriod:
     def test_por_defecto_es_la_semana_en_curso(self):
         p = DashboardService.period(now=NOW)
         assert p.period_type == "WEEKLY"
-        assert p.start == datetime(2026, 10, 5)
-        assert p.end == datetime(2026, 10, 11, 23, 59, 59)
+        # Semana comercial: viernes 2 oct 14:00 Madrid (12:00 UTC) -> viernes 9 oct 13:59:59
+        assert p.start == datetime(2026, 10, 2, 12, 0)
+        assert p.end == datetime(2026, 10, 9, 11, 59, 59)
         assert p.is_current and not p.show_next
 
-    def test_semana_se_normaliza_al_lunes(self):
+    def test_semana_se_normaliza_al_viernes(self):
+        # Jueves 1 oct -> semana que empezó el viernes 25 sep a las 14:00
         p = DashboardService.period("WEEKLY", "2026-10-01", now=NOW)
-        assert p.start == datetime(2026, 9, 28)
+        assert p.start == datetime(2026, 9, 25, 12, 0)
         assert not p.is_current
         assert p.show_next
-        assert p.next_start == datetime(2026, 10, 5)
+        assert p.next_start == datetime(2026, 10, 2, 12, 0)
 
     def test_mes_se_normaliza_al_dia_1(self):
         p = DashboardService.period("MONTHLY", "2026-02-17", now=NOW)
@@ -62,12 +64,13 @@ class TestPeriod:
         p = DashboardService.period(period_type, start, now=NOW)
         if period_type in ("DAILY", ""):
             assert p.period_type == "WEEKLY"
-        assert p.start == datetime(2026, 10, 5)
+        assert p.start == datetime(2026, 10, 2, 12, 0)
 
     def test_fecha_futura_se_normaliza_y_no_ofrece_siguiente(self):
         p = DashboardService.period("WEEKLY", "2026-10-30", now=NOW)
         # Una semana futura se muestra, pero no ofrece seguir avanzando
-        assert p.start == datetime(2026, 10, 26)
+        # (viernes 30 oct 14:00 Madrid, ya en horario de invierno: 13:00 UTC)
+        assert p.start == datetime(2026, 10, 30, 13, 0)
         assert not p.show_next
 
     def test_periodo_anterior(self):
@@ -225,10 +228,44 @@ def test_hojas_de_visita_por_participacion_y_tendencia(ctx):
     assert metrics[ctx.laura.id]["hojas_visita"] == 1
     assert metrics[ctx.carlos.id]["hojas_visita"] == 1
 
-    trend = svc.agent_trend(ctx.laura, week, now=NOW)
-    visits = trend.series[0].data
-    assert len(visits) == 8
+    trend = svc.trend_dataset([ctx.laura], week, now=NOW)
+    visits = trend["series"]["hojas_visita"][ctx.laura.id]
+    assert len(visits) == 12
     assert visits[-1] == 1 and visits[-2] == 1
+
+
+def test_tendencia_agrupa_por_semana_comercial(ctx):
+    """PLAN_SEIS_CAMBIOS_DICIEMBRE.md §A: la tendencia cuenta de viernes 14:00 a
+    viernes 14:00 Madrid. Una visita a las 13:59:59 del viernes es de la semana
+    anterior; a las 14:00, de la nueva. Etiqueta = viernes de inicio."""
+    svc = DashboardService(ctx.db, ctx.moyza.id)
+    week = svc.period("WEEKLY", "", now=NOW)
+    prop = _prop(ctx, ctx.moyza, ctx.carlos)
+    _visit(ctx, prop, ctx.laura, week.start - timedelta(seconds=1))
+    _visit(ctx, prop, ctx.laura, week.start)
+    _visit(ctx, prop, ctx.laura, week.start + timedelta(days=6, hours=23))
+
+    weeks = svc.trend_weeks(week, 12, now=NOW)
+    assert weeks[-1] == week.start and weeks[-2] == week.prev_start
+    trend = svc.trend_dataset([ctx.laura], week, now=NOW)
+    assert trend["weeks"][-2:] == ["25 sep", "2 oct"]
+    assert trend["series"]["hojas_visita"][ctx.laura.id][-2:] == [1, 2]
+
+
+def test_cierre_del_viernes_cuenta_en_la_semana_que_empieza_ese_viernes(ctx):
+    """`closed_on` es una fecha sin hora: el viernes cuenta en la semana que empieza
+    ese viernes a las 14:00 y el jueves, en la anterior (sin solapes)."""
+    svc = DashboardService(ctx.db, ctx.moyza.id)
+    week = svc.period("WEEKLY", "", now=NOW)   # viernes 2 oct 14:00
+    prev = svc.previous_period(week, now=NOW)
+    _captacion(ctx, ctx.moyza, ctx.laura, "Venta", entry=datetime(2026, 10, 2))   # viernes
+    _captacion(ctx, ctx.moyza, ctx.laura, "Venta", entry=datetime(2026, 10, 1))   # jueves
+    _captacion(ctx, ctx.moyza, ctx.laura, "Venta", entry=datetime(2026, 10, 8))   # jueves siguiente
+
+    now_metrics = svc.team_metrics([ctx.laura.id], week)[ctx.laura.id]
+    prev_metrics = svc.team_metrics([ctx.laura.id], prev)[ctx.laura.id]
+    assert now_metrics["captaciones_crm"] == 2
+    assert prev_metrics["captaciones_crm"] == 1
 
 
 def test_hojas_de_visita_por_agente_de_cualquier_empresa_y_equipo_por_empresa(ctx):
@@ -247,13 +284,188 @@ def test_hojas_de_visita_por_agente_de_cualquier_empresa_y_equipo_por_empresa(ct
     _visit(ctx, prop, ctx.laura, when, companion=ctx.carlos)
 
     assert moyza.team_metrics([ctx.carlos.id], week)[ctx.carlos.id]["hojas_visita"] == 1
-    assert moyza.agent_trend(ctx.carlos, week, now=NOW).series[0].data[-1] == 1
+    assert moyza.trend_dataset([ctx.carlos], week, now=NOW)["series"]["hojas_visita"][ctx.carlos.id][-1] == 1
     assert moyza.last_activity_by_agent([ctx.carlos.id])[ctx.carlos.id] == when
     assert moyza._company_visit_count(week.start, week.end) == moyza_team
     assert moes._company_visit_count(week.start, week.end) == moes_team + 1
     # Laura, en las dos empresas: la vista unificada la cuenta una vez
     unified = DashboardService(ctx.db, [ctx.moyza.id, ctx.moes.id])
     assert unified.team_metrics([ctx.laura.id], week)[ctx.laura.id]["hojas_visita"] == 1
+
+
+# ---------------------------------------------------------------------------
+# Gráfico de tendencia del Inicio (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §F)
+# ---------------------------------------------------------------------------
+
+def _closing(ctx, company, agent, kind, closed_on, business_type="Venta"):
+    from app.models.closing import Closing
+    ctx.db.add(Closing(company_id=company.id, agent_id=agent.id, kind=kind, business_type=business_type,
+                       closed_on=closed_on))
+    ctx.db.flush()
+
+
+def _contact(ctx, company, agent, created_at, business_type="Venta"):
+    from app.models.property_alert import PropertyAlert
+    ctx.db.add(PropertyAlert(company_id=company.id, agent_id=agent.id, lead_name="PYTEST-DASH TREND",
+                             created_by=ctx.user.id, status="PENDING", business_type=business_type,
+                             created_at=created_at))
+    ctx.db.flush()
+
+
+def test_trend_dataset_doce_semanas_cinco_metricas_y_todos_es_la_suma(ctx):
+    from datetime import date
+    from app.services.dashboard_service import KPI_LABELS, TREND_METRICS
+
+    svc = DashboardService(ctx.db, ctx.moyza.id)
+    week = svc.period("WEEKLY", "", now=NOW)   # viernes 2 oct 14:00 Madrid
+    prop = _prop(ctx, ctx.moyza, ctx.carlos)
+    # Visita con acompañante: una hoja para cada uno (como el KPI por agente)
+    _visit(ctx, prop, ctx.laura, week.start + timedelta(hours=2), companion=ctx.carlos)
+    _visit(ctx, prop, ctx.carlos, week.start - timedelta(days=10))
+    _contact(ctx, ctx.moyza, ctx.laura, week.start + timedelta(hours=3))
+    _contact(ctx, ctx.moes, ctx.laura, week.start + timedelta(hours=4))          # cualquier empresa
+    _contact(ctx, ctx.moyza, ctx.carlos, week.start + timedelta(hours=5), "Otro")  # no es venta ni alquiler
+    _closing(ctx, ctx.moyza, ctx.laura, "cierre", date(2026, 10, 5))
+    _closing(ctx, ctx.moyza, ctx.carlos, "captacion", date(2026, 10, 6), "Alquiler")
+    _closing(ctx, ctx.moyza, ctx.carlos, "bajada", date(2026, 9, 28))
+    _closing(ctx, ctx.moes, ctx.laura, "captacion", date(2026, 10, 6))          # otra empresa: no en MOYZA
+
+    agents = [ctx.laura, ctx.carlos]
+    trend = svc.trend_dataset(agents, week, now=NOW)
+
+    assert len(trend["weeks"]) == 12 and len(trend["week_ranges"]) == 12
+    assert trend["weeks"][-1] == "2 oct"
+    assert [m["key"] for m in trend["metrics"]] == list(TREND_METRICS)
+    assert [m["label"] for m in trend["metrics"]] == [KPI_LABELS[k] for k in TREND_METRICS]
+    assert len({m["color"] for m in trend["metrics"]}) == 5
+    assert trend["agents"] == [{"id": ctx.laura.id, "name": ctx.laura.name}, {"id": ctx.carlos.id, "name": ctx.carlos.name}]
+    for metric in TREND_METRICS:
+        assert set(trend["series"][metric]) == {ctx.laura.id, ctx.carlos.id}
+        for values in trend["series"][metric].values():
+            assert len(values) == 12
+        # «Todos» = suma de los comerciales, semana a semana
+        assert trend["totals"][metric] == [
+            sum(values[i] for values in trend["series"][metric].values()) for i in range(12)
+        ]
+
+    laura, carlos = ctx.laura.id, ctx.carlos.id
+    series = trend["series"]
+    assert series["hojas_visita"][laura][-1] == 1 and series["hojas_visita"][carlos][-1] == 1
+    assert series["hojas_visita"][carlos][-3] == 1
+    assert series["contactos"][laura][-1] == 2 and sum(series["contactos"][carlos]) == 0
+    assert series["cierres"][laura][-1] == 1
+    assert series["captaciones_crm"][carlos][-1] == 1 and sum(series["captaciones_crm"][laura]) == 0
+    assert series["bajadas"][carlos][-2] == 1
+    assert trend["is_empty"] is False
+
+    # Coincide con los KPI de la semana en curso (misma regla)
+    metrics = svc.team_metrics([laura, carlos], week)
+    for metric in TREND_METRICS:
+        assert trend["totals"][metric][-1] == svc._sum(metrics, metric), metric
+
+    # La vista unificada de Laura suma la captación de MOES; la de MOYZA no
+    unified = DashboardService(ctx.db, [ctx.moyza.id, ctx.moes.id]).trend_dataset([ctx.laura], week, now=NOW)
+    assert unified["series"]["captaciones_crm"][laura][-1] == 1
+    assert unified["series"]["contactos"][laura][-1] == 2
+
+
+def test_trend_dataset_cierres_por_closed_on_en_su_semana_comercial(ctx):
+    """El viernes cuenta en la semana que empieza ese viernes a las 14:00 (§A);
+    el jueves, en la anterior; fuera de las 12 semanas no cuenta."""
+    from datetime import date
+
+    svc = DashboardService(ctx.db, ctx.moyza.id)
+    week = svc.period("WEEKLY", "", now=NOW)   # viernes 2 oct
+    _closing(ctx, ctx.moyza, ctx.laura, "cierre", date(2026, 10, 2))    # viernes -> esta semana
+    _closing(ctx, ctx.moyza, ctx.laura, "cierre", date(2026, 10, 1))    # jueves -> la anterior
+    _closing(ctx, ctx.moyza, ctx.laura, "cierre", date(2026, 9, 25))    # viernes anterior -> la anterior
+    _closing(ctx, ctx.moyza, ctx.laura, "cierre", date(2026, 7, 16))    # jueves antes de la primera semana
+    _closing(ctx, ctx.moyza, ctx.laura, "cierre", date(2026, 7, 17))    # viernes de la primera semana
+
+    trend = svc.trend_dataset([ctx.laura], week, now=NOW)
+    cierres = trend["series"]["cierres"][ctx.laura.id]
+    assert trend["weeks"][0] == "17 jul"
+    assert cierres[-1] == 1 and cierres[-2] == 2 and cierres[0] == 1
+    assert sum(cierres) == 4
+
+
+def test_trend_dataset_borradores_de_visita_no_cuentan(ctx):
+    svc = DashboardService(ctx.db, ctx.moyza.id)
+    week = svc.period("WEEKLY", "", now=NOW)
+    prop = _prop(ctx, ctx.moyza, ctx.carlos)
+    for status in ("draft", "preview", "signed"):
+        visit = _visit(ctx, prop, ctx.laura, week.start + timedelta(hours=1), companion=ctx.carlos)
+        visit.visit_status = status
+    ctx.db.flush()
+
+    trend = svc.trend_dataset([ctx.laura, ctx.carlos], week, now=NOW)
+    assert trend["series"]["hojas_visita"][ctx.laura.id][-1] == 1
+    assert trend["series"]["hojas_visita"][ctx.carlos.id][-1] == 1
+    assert trend["totals"]["hojas_visita"][-1] == 2
+
+
+def test_trend_dataset_sin_comerciales_o_sin_datos(ctx):
+    svc = DashboardService(ctx.db, ctx.moyza.id)
+    week = svc.period("WEEKLY", "", now=NOW)
+    empty = svc.trend_dataset([], week, now=NOW)
+    assert len(empty["weeks"]) == 12 and empty["agents"] == []
+    assert all(values == [0] * 12 for values in empty["totals"].values())
+    assert all(series == {} for series in empty["series"].values())
+    assert empty["is_empty"] is True
+    # Un comercial sin nada en las 12 semanas
+    assert svc.trend_dataset([ctx.carlos], week, now=NOW)["is_empty"] is True
+
+
+def test_trend_dataset_sigue_al_interruptor_de_indicadores_manuales(ctx, monkeypatch):
+    """Fuera de `MANUAL_INDICATORS` la captación vuelve a ser la entrada de la
+    propiedad en el CRM, como el KPI; el registro manual deja de contar."""
+    from datetime import date
+    from app.services import performance_report_service
+
+    svc = DashboardService(ctx.db, ctx.moyza.id)
+    week = svc.period("WEEKLY", "", now=NOW)
+    _prop(ctx, ctx.moyza, ctx.laura, entry=week.start + timedelta(hours=1))
+    _closing(ctx, ctx.moyza, ctx.laura, "captacion", date(2026, 9, 26))
+
+    manual = svc.trend_dataset([ctx.laura], week, now=NOW)["series"]["captaciones_crm"][ctx.laura.id]
+    assert manual[-1] == 0 and manual[-2] == 1
+
+    monkeypatch.setattr(performance_report_service, "MANUAL_INDICATORS", {"cierres": "cierre"})
+    auto = svc.trend_dataset([ctx.laura], week, now=NOW)["series"]["captaciones_crm"][ctx.laura.id]
+    assert auto[-1] == 1 and auto[-2] == 0
+    assert auto[-1] == svc.team_metrics([ctx.laura.id], week)[ctx.laura.id]["captaciones_crm"]
+
+
+def test_trend_chart_renderiza_selectores_y_json(ctx):
+    """La macro pinta el selector de métrica (y el de comercial solo si se pide)
+    y el JSON escapado en `data-trend`; sin datos, el estado vacío."""
+    import html
+    import json
+    import re
+    from app.web.template_env import templates
+
+    svc = DashboardService(ctx.db, ctx.moyza.id)
+    week = svc.period("WEEKLY", "", now=NOW)
+    prop = _prop(ctx, ctx.moyza, ctx.carlos)
+    _visit(ctx, prop, ctx.laura, week.start + timedelta(hours=1))
+    trend = svc.trend_dataset([ctx.laura, ctx.carlos], week, now=NOW)
+
+    macro = templates.env.get_template("dashboard/components/trend_chart.html").module.trend_chart
+    team = str(macro("teamTrend", trend, "Tendencia del equipo", "desc", agent_select=True))
+    assert 'id="teamTrendMetric"' in team and 'for="teamTrendMetric"' in team
+    assert 'id="teamTrendAgent"' in team and 'for="teamTrendAgent"' in team
+    assert '<option value="todo" >Todo</option>' in team
+    assert f'<option value="{ctx.carlos.id}" >{ctx.carlos.name}</option>' in team
+    raw = re.search(r'data-trend="([^"]*)"', team).group(1)
+    assert "<" not in raw and "'" not in raw
+    data = json.loads(html.unescape(raw))
+    assert data["series"]["hojas_visita"][str(ctx.laura.id)][-1] == 1
+
+    agent = str(macro("agentTrend", svc.trend_dataset([ctx.laura], week, now=NOW), "Mi tendencia", "desc"))
+    assert 'id="agentTrendMetric"' in agent and "agentTrendAgent" not in agent
+
+    empty = str(macro("agentTrend", svc.trend_dataset([ctx.carlos], week, now=NOW), "Mi tendencia", "desc"))
+    assert "Sin datos en las últimas 12 semanas" in empty and "data-trend=" not in empty
 
 
 def test_agenda_proxima_accion_vencida_y_sin_leer(ctx):

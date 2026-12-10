@@ -3,7 +3,8 @@
 Pantalla de diagnóstico para saber, propiedad por propiedad, en qué punto está
 la revisión (PLAN_REVISION_PROPIEDADES_NUEVAS.md), qué compradores quedaron
 registrados como compatibles al dar el OK (PLAN_COMPRADORES_COMPATIBLES_PROPIEDAD_NUEVA.md),
-a qué agentes se avisó y, sobre todo, POR QUÉ el resto de compradores no
+a qué agentes se avisó (también del «Inmueble nuevo» a todo el equipo,
+PLAN_SEIS_CAMBIOS_DICIEMBRE.md §C) y, sobre todo, POR QUÉ el resto de compradores no
 encajan. No escribe nada: no registra cruces, no avisa ni cambia estados.
 
 - `reasons_not_matching(criteria, prop)`: todas las condiciones de
@@ -513,6 +514,7 @@ def audit_rows(db: Session, company_ids, days: int = 7, status: Optional[str] = 
     matches_by_prop = _matches_by_property(db, prop_ids)
     match_notifs = _notifications_by_entity(db, NotificationKind.PROPERTY_MATCH, pms.ENTITY, prop_ids)
     review_notifs = _review_notifications(db, [r.id for r in reviews])
+    new_notices = prs.new_property_notice_counts(db, prop_ids)
 
     rows = []
     for review in reviews:
@@ -535,6 +537,9 @@ def audit_rows(db: Session, company_ids, days: int = 7, status: Optional[str] = 
             "match_notifications": m_notifs,
             "match_read": sum(1 for n in m_notifs if n.read_at is not None),
             "review_notifications": r_notifs,
+            # «Inmueble nuevo» a todos los agentes (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §C): (avisados, leídos)
+            "new_notified": new_notices.get(prop.id, (0, 0))[0],
+            "new_read": new_notices.get(prop.id, (0, 0))[1],
             "diagnosis": _diagnosis(review, prop, registered, simulated, m_notifs, r_notifs, facts),
         })
 
@@ -626,6 +631,7 @@ def audit_detail(db: Session, prop, now: Optional[datetime] = None) -> dict:
 
     m_notifs = _notifications_by_entity(db, NotificationKind.PROPERTY_MATCH, pms.ENTITY, [prop.id]).get(prop.id, [])
     r_notifs = _review_notifications(db, [review.id] if review else []).get(review.id, []) if review else []
+    new_notifs = _notifications_by_entity(db, NotificationKind.PROPERTY_NEW, prs.NEW_ENTITY, [prop.id]).get(prop.id, [])
     facts = _review_facts(review, prop, now) if review else {}
     facts["captador_users"] = captador_users
     return {
@@ -642,6 +648,9 @@ def audit_detail(db: Session, prop, now: Optional[datetime] = None) -> dict:
         "excluded_counter": excluded_counter.most_common(),
         "match_notifications": m_notifs,
         "review_notifications": r_notifs,
+        "new_notifications": new_notifs,
+        "new_notified": len({n.user_id for n in new_notifs}),
+        "new_read": len({n.user_id for n in new_notifs if n.read_at is not None}),
         "pool_total": len(pool),
         "diagnosis": _diagnosis(review, prop, registered, matches_now, m_notifs, r_notifs, facts) if review
         else ["La propiedad no tiene fila de revisión: el job aún no la ha registrado (o está sin captador)"],
@@ -649,6 +658,7 @@ def audit_detail(db: Session, prop, now: Optional[datetime] = None) -> dict:
             "max_age_days": settings.PROPERTY_REVIEW_MAX_AGE_DAYS,
             "poll_minutes": settings.PROPERTY_REVIEW_POLL_MINUTES,
             "enabled": settings.PROPERTY_REVIEW_ENABLED,
+            "new_notify_enabled": settings.PROPERTY_NEW_NOTIFY_ENABLED,
             "closed_days": CLOSED_ALERTS_MAX_DAYS,
         },
     }

@@ -191,8 +191,9 @@ def test_kpis_y_objetivos_sumados_entre_empresas(ctx):
     # La cartera es la de las dos empresas
     assert home["portfolio"]["total"] == 3
     # Tendencia: los dos contactos en la última semana
-    contacts = next(s for s in home["trend"].series if s.key == "contactos")
-    assert contacts.data[-1] == 2
+    assert home["trend"]["series"]["contactos"][ctx.laura.id][-1] == 2
+    # ...y las captaciones de las dos empresas, igual que el KPI (§F de PLAN_SEIS_CAMBIOS_DICIEMBRE.md)
+    assert home["trend"]["series"]["captaciones_crm"][ctx.laura.id][-1] == kpis["captaciones_crm"].value == 3
 
     # Cada empresa por separado no mezcla
     only_moes = DashboardService(ctx.db, ctx.moes.id).agent_home(ctx.laura, week=week, month=month)

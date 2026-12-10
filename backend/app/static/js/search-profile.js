@@ -465,4 +465,54 @@
         var problem = placeProblem(block);
         if (!problem) showError(block, null);
     });
+    // --------------------------------------------- situación económica
+    // (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §B). Bloque `[data-finance]` del macro:
+    //   - contrato del otro comprador (`[data-fin-co-contract]`): visible si
+    //     hay nombre del otro comprador (`[data-fin-co-name]`) o si ya tiene valor;
+    //   - detalle de préstamos (`[data-fin-loans-detail]`): visible con «Sí
+    //     tiene» (`select[data-fin-loans]` = "yes") o si ya tiene texto.
+    // Ocultar no borra: el servidor descarta el contrato sin nombre y el
+    // detalle con «No tiene» (buyer_finance_service.values_from_form).
+
+    function hasText(el) {
+        return !!el && String(el.value || '').trim() !== '';
+    }
+
+    function syncFinance(block) {
+        var name = block.querySelector('[data-fin-co-name]');
+        var coWrap = block.querySelector('[data-fin-co-contract]');
+        if (coWrap) {
+            var coSelect = coWrap.querySelector('select');
+            coWrap.classList.toggle('hidden', !(hasText(name) || hasText(coSelect)));
+        }
+        var loans = block.querySelector('select[data-fin-loans]');
+        var detailWrap = block.querySelector('[data-fin-loans-detail]');
+        if (detailWrap) {
+            var detail = detailWrap.querySelector('textarea');
+            var on = (!!loans && loans.value === 'yes') || hasText(detail);
+            // «No tiene» oculta el detalle aunque tenga texto (al guardar se vacía)
+            if (loans && loans.value === 'no') on = false;
+            detailWrap.classList.toggle('hidden', !on);
+        }
+    }
+
+    function syncAllFinance() {
+        var blocks = document.querySelectorAll('[data-finance]');
+        for (var i = 0; i < blocks.length; i++) syncFinance(blocks[i]);
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', syncAllFinance);
+    } else {
+        syncAllFinance();
+    }
+
+    ['change', 'input'].forEach(function (type) {
+        document.addEventListener(type, function (e) {
+            var target = e.target;
+            if (!target || !target.closest) return;
+            var block = target.closest('[data-finance]');
+            if (block) syncFinance(block);
+        });
+    });
 })();

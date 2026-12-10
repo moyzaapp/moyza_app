@@ -287,6 +287,9 @@
                         <p class="text-gray-800 mt-1">{{ alert.message }}</p>
                     </div>
                     {% endif %}
+
+                    {# Situación económica del comprador, solo con datos (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §B) #}
+                    {% if alert.buyer %}{% with finance = alert.buyer.finance %}{% include "components/buyer_finance_summary.html" %}{% endwith %}{% endif %}
                 </div>
 
                 {# Sin propiedad (búsqueda general): la tarjeta sigue en su sitio, tras el interesado #}
@@ -647,7 +650,8 @@
                                      alert_operation=(alert.business_type or ""),
                                      prefix="fu", notes_name="profile_notes", type_empty="Selecciona…",
                                      required_operations=(none if profile_complete else profile_required_operations),
-                                     minimums_if_filled=True) }}
+                                     minimums_if_filled=True,
+                                     finance=(alert.buyer.finance if alert.buyer else none)) }}
         </fieldset>
         {% endif %}
 

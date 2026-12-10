@@ -257,9 +257,8 @@ def test_inicio_del_agente_en_dos_empresas_no_duplica_contactos(ctx):
     block = home.agent_period_block(dual, month)
     contacts = next(k for k in block["activity_kpis"] if k.key == "contactos")
     assert contacts.value == 3
-    trend = home.agent_trend(dual, week)
-    series = next(s for s in trend.series if s.key == "contactos")
-    assert series.data[-1] == 3
+    trend = home.trend_dataset([dual], week)
+    assert trend["series"]["contactos"][dual.id][-1] == 3
 
 
 def test_suma_de_empresas_con_snapshots_antiguos_y_nuevos(ctx):

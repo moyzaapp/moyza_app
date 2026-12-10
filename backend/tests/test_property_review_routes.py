@@ -15,6 +15,7 @@ listado de Propiedades usa SQL de PostgreSQL (`~`, `regexp_replace`).
     docker exec moyza_backend python -m pytest tests/test_property_review_routes.py -q
 """
 import asyncio
+import re
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from urllib.parse import urlencode
@@ -386,8 +387,89 @@ def test_inicio_del_agente_cuadro_propiedades_nuevas_separado(env):
     # El cuadro de propiedades nuevas va encima de «Novedades»
     assert html.find('id="propertyNewsTitle"') < html.find('id="newsTitle"')
 
-    # Bea no tiene avisos de propiedades nuevas: no sale el cuadro
+    # Bea no capta la propiedad: solo tiene el «Inmueble nuevo» de todo el equipo
+    # (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §C), en el mismo cuadro
+    bea_box = _section(_dashboard_html(env, env.users["bea"]), 'id="propertyNewsTitle"', 3000)
+    assert "Inmueble nuevo en " in bea_box and "Propiedad nueva: revisa la ficha" not in bea_box
+
+    # Sin avisos de propiedades nuevas: no sale el cuadro
+    env.db.query(Notification).filter(Notification.user_id == env.users["bea"].id,
+                                      Notification.kind == ns.NotificationKind.PROPERTY_NEW).delete()
+    env.db.flush()
     assert 'id="propertyNewsTitle"' not in _dashboard_html(env, env.users["bea"])
+
+
+def _items(box):
+    """Los <li> de una lista de notificaciones (cuadro del Inicio)."""
+    return [chunk.split("</li>", 1)[0] for chunk in box.split("<li>")[1:]]
+
+
+def test_inicio_resalta_solo_la_revision_con_su_chip(env):
+    """PLAN_SEIS_CAMBIOS_DICIEMBRE.md §D: fondo violeta, borde y punto violeta solo en
+    el aviso de revisar la ficha; chip en los tres tipos de propiedades; «Novedades»
+    sin cambios."""
+    from app.services import notification_service as ns
+
+    ana = env.users["ana"]
+    ns.notify(env.db, users=[ana], company_id=env.moyza.id, kind=ns.NotificationKind.PROPERTY_NEW,
+              title="Inmueble nuevo en MOYZA · PYTEST Ático", url="/properties/1", entity=("property", -1))
+    ns.notify(env.db, users=[ana], company_id=env.moyza.id, kind=ns.NotificationKind.PROPERTY_MATCH,
+              title="PYTEST compradores compatibles", url="/properties/1", entity=("property_match", -1))
+    ns.notify(env.db, users=[ana], company_id=env.moyza.id, kind=ns.NotificationKind.ADMIN_NOTE_ADDED,
+              title="Observación del admin", url="/alerts", entity=("alert", 1))
+    env.db.flush()
+    html = _dashboard_html(env, ana)
+    items = _items(_section(html, 'id="propertyNewsTitle"', 12000).split('id="newsTitle"')[0])
+    by_title = {key: next(i for i in items if key in i)
+                for key in ("Propiedad nueva: revisa la ficha", "Inmueble nuevo en MOYZA", "PYTEST compradores")}
+    assert len(items) == 3
+
+    review = by_title["Propiedad nueva: revisa la ficha"]
+    assert "bg-violet-50" in review and "border-l-4 border-violet-400" in review
+    assert "bg-violet-600" in review and "bg-blue-600" not in review and "Sin leer: " in review
+    assert re.search(r'bg-violet-100 text-violet-800 ml-1[^"]*">\s*Revisar ficha\s*</span>', review)
+    for key, label in (("Inmueble nuevo en MOYZA", "Inmueble nuevo"), ("PYTEST compradores", "Compradores")):
+        item = by_title[key]
+        assert "bg-violet-50" not in item and "border-l-4" not in item
+        assert "bg-blue-50/60" in item and "bg-blue-600" in item
+        assert re.search(r'bg-gray-100 text-gray-700 ml-1[^"]*">\s*' + label + r'\s*</span>', item)
+    # La revisión va primero aunque sea la más antigua (prioridad del cuadro)
+    assert "Propiedad nueva: revisa la ficha" in items[0]
+
+    [note] = _items(_section(html, 'id="newsTitle"', 4000))[:1]
+    assert "Observación del admin" in note
+    assert "bg-violet-50" not in note and "rounded-full px-2.5" not in note and "bg-blue-50/60" in note
+
+
+def test_inicio_la_revision_no_queda_fuera_del_cuadro(env):
+    """Con más «Inmueble nuevo» sin leer que el límite del cuadro, la revisión
+    pendiente (más antigua) sigue saliendo, la primera."""
+    from app.core.constants import DashboardThresholds
+    from app.services import notification_service as ns
+
+    ana = env.users["ana"]
+    for i in range(DashboardThresholds.NEWS_LIMIT + 2):
+        ns.notify(env.db, users=[ana], company_id=env.moyza.id, kind=ns.NotificationKind.PROPERTY_NEW,
+                  title=f"Inmueble nuevo en MOYZA · PYTEST {i}", url="/properties/1",
+                  entity=("property", -100 - i), now=NOW + timedelta(minutes=i + 1))
+    env.db.flush()
+    items = _items(_section(_dashboard_html(env, ana), 'id="propertyNewsTitle"', 40000).split('id="newsTitle"')[0])
+    assert len(items) == DashboardThresholds.NEWS_LIMIT
+    assert "Propiedad nueva: revisa la ficha" in items[0]
+    # Después, los «Inmueble nuevo» del más reciente al más antiguo
+    assert f"PYTEST {DashboardThresholds.NEWS_LIMIT + 1}" in items[1]
+    assert not any("PYTEST 0" in i or "PYTEST 1" in i for i in items)
+
+
+def test_campana_json_incluye_emphasis_y_label(env, monkeypatch):
+    from app.web.routes import notifications as routes
+
+    ana = env.users["ana"]
+    monkeypatch.setattr(routes, "_api_context", lambda request, db: (ana, [env.moyza.id], False))
+    data = asyncio.run(routes.api_recent(_request(env, ana, "/api/notifications/recent"), limit=8, db=env.db))
+    [review] = [i for i in data["items"] if i["kind"] == "property_review_pending"]
+    assert (review["emphasis"], review["label"]) == ("review", "Revisar ficha")
+    assert all("emphasis" in i and "label" in i for i in data["items"])
 
 
 # ---------------------------------------------------------------------------

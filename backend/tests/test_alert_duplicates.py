@@ -33,6 +33,7 @@ from app.services.alert_duplicate_service import (
     phone_suffix,
     phones_match,
 )
+from tests.test_company_isolation import _delete_property_notices
 from app.web.utils.flash import decode_flash
 
 
@@ -232,6 +233,8 @@ def data(db, moes):
     if buyer_ids:
         db.query(PropertyAlert).filter(PropertyAlert.buyer_id.in_(buyer_ids)).delete(synchronize_session=False)
     db.query(PropertyAlert).filter(PropertyAlert.property_id == prop.id).delete(synchronize_session=False)
+    # Revisión y avisos «Inmueble nuevo» de la propiedad (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §C)
+    _delete_property_notices(db, tag)
     db.query(Buyer).filter(Buyer.name.like(f"{tag}%")).delete(synchronize_session=False)
     db.query(Property).filter(Property.title.like(f"{tag}%")).delete(synchronize_session=False)
     db.query(Agent).filter(Agent.email == agent_email).delete(synchronize_session=False)

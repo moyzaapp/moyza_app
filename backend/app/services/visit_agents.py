@@ -19,6 +19,7 @@ Reglas (PLAN_VISITAS_AGENTES.md §2.3 y decisiones §4):
 from sqlalchemy.orm import Session
 from sqlalchemy.orm import selectinload
 
+from app.core.constants import VisitStatus
 from app.models.agent import Agent
 from app.models.company import Company
 from app.services.company_scope import active_agents
@@ -32,7 +33,7 @@ VISIT_MODE_SOLO = "solo"
 VISIT_MODE_ACCOMPANIED = "acompanado"
 
 # Estados en los que los agentes ya no se pueden cambiar (decisión 9)
-LOCKED_VISIT_STATUSES = ("signed", "completed")
+LOCKED_VISIT_STATUSES = VisitStatus.LOCKED
 
 # Auditoría: el admin cambió al acompañante de una visita ya firmada
 # (PLAN_VISITAS_EDITAR_ACOMPANANTE_ADMIN.md §3.1), con `event_data["action"]`

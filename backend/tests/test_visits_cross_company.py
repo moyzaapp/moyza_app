@@ -200,15 +200,16 @@ def test_formulario_avisa_de_la_propiedad_de_otra_empresa(ctx):
 def test_agente_de_moyza_registra_visita_a_propiedad_de_moes(ctx, monkeypatch):
     import app.web.routes.visits as visits_routes
     notified = []
-    monkeypatch.setattr(visits_routes, "notify_visit_created", lambda db, visit, actor=None: notified.append(visit))
+    monkeypatch.setattr(visits_routes, "notify_visit_signed_once", lambda db, visit, **k: notified.append(visit))
 
     response = _create(ctx, ctx.users.mia, ctx.props.moes)
     assert response.status_code == 302 and "/visits/preview/" in response.headers["location"]
     visit = _visit(ctx)
     assert visit.company_id == ctx.moyza.id and visit.property.company_id == ctx.moes.id
     assert visit.agent_id == ctx.mia.id and visit.is_cross_company
-    # El aviso al captador se manda como siempre
-    assert notified == [visit]
+    # El aviso al captador sale al firmar, no al crear (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §E;
+    # la firma lo cubre tests/test_visit_drafts.py)
+    assert notified == []
 
 
 def test_pausada_de_otra_empresa_no_se_visita(ctx):
@@ -220,7 +221,7 @@ def test_pausada_de_otra_empresa_no_se_visita(ctx):
 
 def test_agente_en_dos_empresas_elige_la_empresa_de_la_visita(ctx, monkeypatch):
     import app.web.routes.visits as visits_routes
-    monkeypatch.setattr(visits_routes, "notify_visit_created", lambda *a, **k: [])
+    monkeypatch.setattr(visits_routes, "notify_visit_signed_once", lambda *a, **k: [])
 
     response = _new(ctx, ctx.users.vera, ctx.props.moes)
     html = _html(response)
@@ -236,7 +237,7 @@ def test_agente_en_dos_empresas_elige_la_empresa_de_la_visita(ctx, monkeypatch):
 
 def test_admin_con_selector_registra_en_la_activa(ctx, monkeypatch):
     import app.web.routes.visits as visits_routes
-    monkeypatch.setattr(visits_routes, "notify_visit_created", lambda *a, **k: [])
+    monkeypatch.setattr(visits_routes, "notify_visit_signed_once", lambda *a, **k: [])
 
     # El principal tiene que ser de la empresa de la visita (MOYZA), no de la propiedad
     response = _create(ctx, ctx.admin, ctx.props.moes, cookie_company="MOYZA", agent_id=str(ctx.teo.id))
@@ -280,6 +281,15 @@ def cross_visit(ctx):
     ctx.db.flush()
     ctx.db.refresh(visit)
     return visit
+
+
+@pytest.fixture
+def signed_cross_visit(ctx, cross_visit):
+    """La misma visita ya firmada: solo las firmadas cuentan en las métricas y el
+    feed del Inicio (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §E)."""
+    cross_visit.visit_status = "completed"
+    ctx.db.flush()
+    return cross_visit
 
 
 def test_preview_con_marca_de_la_visita_y_comercializado_por(ctx, cross_visit):
@@ -381,7 +391,8 @@ def test_agente_de_moyza_ve_su_visita_con_el_distintivo_de_la_propiedad(ctx, cro
     assert "(solo lectura)" not in html
 
 
-def test_feed_del_inicio_con_distintivo(ctx, cross_visit):
+def test_feed_del_inicio_con_distintivo(ctx, signed_cross_visit):
+    cross_visit = signed_cross_visit
     from app.services.dashboard_service import DashboardService
 
     def event(company):
@@ -409,7 +420,8 @@ def test_aviso_de_ficha_firmada_en_la_empresa_de_la_visita(ctx, cross_visit):
 # Métrica "Hojas de visita" (fase D)
 # ---------------------------------------------------------------------------
 
-def test_cuenta_en_hojas_de_visita_de_cada_agente_en_cualquier_empresa(ctx, cross_visit):
+def test_cuenta_en_hojas_de_visita_de_cada_agente_en_cualquier_empresa(ctx, signed_cross_visit):
+    cross_visit = signed_cross_visit
     """PLAN_HOJAS_VISITA_POR_AGENTE.md, D1-D3: la visita de Mia (MOYZA) con Teo
     (solo MOES) de acompañante suma 1 a cada uno, el servicio sea de la empresa
     que sea; el KPI de equipo sigue siendo de la empresa de la visita."""
@@ -444,7 +456,8 @@ def test_cuenta_en_hojas_de_visita_de_cada_agente_en_cualquier_empresa(ctx, cros
     assert DashboardService(ctx.db, ctx.moes.id)._company_visit_count(start, end) == moes_team + 1
 
 
-def test_vista_unificada_cuenta_la_visita_una_vez(ctx, cross_visit):
+def test_vista_unificada_cuenta_la_visita_una_vez(ctx, signed_cross_visit):
+    cross_visit = signed_cross_visit
     """D2: Vera (MOYZA y MOES) de acompañante suma 1 en cada empresa y 1 en la suma."""
     from datetime import datetime, timedelta
     from app.services.dashboard_service import DashboardService
@@ -460,11 +473,12 @@ def test_vista_unificada_cuenta_la_visita_una_vez(ctx, cross_visit):
         assert metrics["hojas_visita"] == 1
     unified = DashboardService(ctx.db, [ctx.moyza.id, ctx.moes.id])
     assert unified.team_metrics([ctx.vera.id], period)[ctx.vera.id]["hojas_visita"] == 1
-    trend = unified.agent_trend(ctx.vera, period, now=now)
-    assert trend.series[0].key == "hojas_visita" and sum(trend.series[0].data) == 1
+    trend = unified.trend_dataset([ctx.vera], period, now=now)
+    assert sum(trend["series"]["hojas_visita"][ctx.vera.id]) == 1
 
 
-def test_lupa_con_la_regla_y_el_distintivo(ctx, cross_visit):
+def test_lupa_con_la_regla_y_el_distintivo(ctx, signed_cross_visit):
+    cross_visit = signed_cross_visit
     from datetime import datetime, timedelta
     from app.services.performance_report_service import PerformanceReportService
 
@@ -482,7 +496,8 @@ def test_lupa_con_la_regla_y_el_distintivo(ctx, cross_visit):
     assert "Las registradas fuera de MOYZA cuentan también aquí" in text
 
 
-def test_lupa_de_la_otra_empresa_con_la_visita_registrada_fuera(ctx, cross_visit):
+def test_lupa_de_la_otra_empresa_con_la_visita_registrada_fuera(ctx, signed_cross_visit):
+    cross_visit = signed_cross_visit
     """D6: en MOES, la visita registrada en MOYZA sale en la lupa de Teo con
     `visit_company`; si la propiedad es de MOES, MOES puede abrirla; si no, no."""
     from datetime import datetime, timedelta
@@ -515,7 +530,8 @@ def test_lupa_de_la_otra_empresa_con_la_visita_registrada_fuera(ctx, cross_visit
     assert csv["Participación"] == "Acompañante"
 
 
-def test_lupa_pinta_el_distintivo_sin_enlace_a_la_ficha(ctx, cross_visit):
+def test_lupa_pinta_el_distintivo_sin_enlace_a_la_ficha(ctx, signed_cross_visit):
+    cross_visit = signed_cross_visit
     from app.web.routes.commercial_results import metric_detail
     request = _request(ctx, ctx.admin, f"/commercial-results/{ctx.mia.id}/metric/hojas_visita", cookie_company="MOYZA")
     response = asyncio.run(metric_detail(ctx.mia.id, "hojas_visita", request, period_type="MONTHLY",
@@ -528,7 +544,8 @@ def test_lupa_pinta_el_distintivo_sin_enlace_a_la_ficha(ctx, cross_visit):
     assert "Registrada en" not in html
 
 
-def test_lupa_pinta_la_visita_registrada_en_otra_empresa(ctx, cross_visit):
+def test_lupa_pinta_la_visita_registrada_en_otra_empresa(ctx, signed_cross_visit):
+    cross_visit = signed_cross_visit
     """D6: en la lupa de MOES, la visita de MOYZA lleva «Registrada en» + MOYZA;
     sin enlace a la ficha cuando MOES no puede abrirla."""
     from app.web.routes.commercial_results import metric_detail
@@ -604,13 +621,20 @@ def _hojas(ctx, *reports):
     return [report.hojas_visita for report in reports]
 
 
-def _update_agents(ctx, user, visit, companion=None):
+def _update_agents(ctx, user, visit, companion=None, cookie_company=None):
     from app.web.routes.visits import update_visit
     form = {"visitor_name": "PYTEST-CRUZ CLIENTE", "phone_country_code": "34", "phone_number": "600000002",
             "purchase_fees": "2500", "notes": "nota", "agent_id": str(visit.agent_id),
             **({"visit_mode": "acompanado", "companion_agent_id": str(companion.id)} if companion else {})}
-    request = _request(ctx, user, f"/visits/update/{visit.id}", "POST", form=form)
+    request = _request(ctx, user, f"/visits/update/{visit.id}", "POST", form=form, cookie_company=cookie_company)
     return asyncio.run(update_visit(visit.id, request, db=ctx.db))
+
+
+def _refresh_visit_snapshots(ctx, visit):
+    from app.services.performance_report_service import PerformanceReportService
+    PerformanceReportService(ctx.db).refresh_visits_snapshot(
+        (visit.agent_id, visit.companion_agent_id), visit.created_at
+    )
 
 
 def test_refresh_visits_snapshot_recalcula_solo_hojas_de_visita(ctx, frozen_june):
@@ -618,6 +642,7 @@ def test_refresh_visits_snapshot_recalcula_solo_hojas_de_visita(ctx, frozen_june
 
     visit = _visit(ctx, "PYTEST-CRUZ CLIENTE")
     visit.companion_agent_id = ctx.teo.id
+    visit.visit_status = "signed"   # solo las firmadas cuentan (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §E)
     ctx.db.flush()
     touched = PerformanceReportService(ctx.db).refresh_visits_snapshot(
         [ctx.mia.id, None, ctx.teo.id], visit.created_at
@@ -631,16 +656,30 @@ def test_refresh_visits_snapshot_recalcula_solo_hojas_de_visita(ctx, frozen_june
     assert PerformanceReportService(ctx.db).refresh_visits_snapshot([ctx.teo.id], datetime(2025, 7, 1)) == []
 
 
-def test_editar_el_acompanante_recalcula_los_snapshots(ctx, frozen_june):
+def test_editar_el_acompanante_recalcula_los_snapshots(ctx, frozen_june, monkeypatch):
+    from app.models.agent import Agent
+
     visit = _visit(ctx, "PYTEST-CRUZ CLIENTE")
 
+    # Borrador: se recalcula, pero una hoja sin firmar no cuenta para nadie
+    # (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §E; el snapshot de Mia se congeló con la regla antigua)
     response = _update_agents(ctx, ctx.users.mia, visit, companion=ctx.teo)
     assert response.status_code == 302 and _flash(response)["category"] == "success"
+    assert _hojas(ctx, frozen_june.mia, frozen_june.teo) == [0, 0]
+
+    # Firmada: solo el admin cambia al acompañante (con firma registrada,
+    # PLAN_VISITAS_EDITAR_ACOMPANANTE_ADMIN.md) y la hoja cuenta para los dos
+    monkeypatch.setattr(Agent, "has_signature_file", property(lambda self: True))
+    visit.visit_status = "signed"
+    ctx.db.flush()
+    _refresh_visit_snapshots(ctx, visit)
     assert _hojas(ctx, frozen_june.mia, frozen_june.teo) == [1, 1]
 
     # Cambia el acompañante: Teo deja de sumar; Vera suma 1 en cada empresa
-    response = _update_agents(ctx, ctx.users.mia, visit, companion=ctx.vera)
+    response = _update_agents(ctx, ctx.admin, visit, companion=ctx.vera, cookie_company="MOYZA")
     assert _flash(response)["category"] == "success"
+    ctx.db.refresh(visit)
+    assert visit.companion_agent_id == ctx.vera.id
     assert _hojas(ctx, frozen_june.teo, frozen_june.vera_moyza, frozen_june.vera_moes) == [0, 1, 1]
 
     # La vista unificada de Vera la cuenta una vez

@@ -365,11 +365,20 @@ Registrar visita
             </label>
         </div>
 
-        <div class="sm:col-span-2 flex justify-end">
+        {# Dos salidas (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §E): «Guardar y firmar» abre la vista previa
+           para que el cliente firme ahora; «Guardar y firmar después» deja la hoja en borrador
+           (no cuenta ni avisa hasta la firma) y vuelve al listado. `name="action"` en los dos.
+           El primario va primero en el HTML: es el que envía la tecla Intro; `sm:flex-row-reverse`
+           lo deja a la derecha en escritorio. Los campos obligatorios son los mismos en los dos. #}
+        <div class="sm:col-span-2 flex flex-col sm:flex-row-reverse sm:items-center gap-3">
 
-            <button class="w-full sm:w-auto bg-black hover:bg-gray-800 text-white px-4 sm:px-5 py-2 sm:py-3 rounded-xl transition-colors text-sm sm:text-base">
-                Guardar visita
-            </button>
+            {{ ui.button("Guardar y firmar", "primary", type="submit", full_mobile=True, attrs='name="action" value="sign"') }}
+
+            {{ ui.button("Guardar y firmar después", "secondary", type="submit", full_mobile=True, attrs='name="action" value="draft" aria-describedby="visitDraftHelp"') }}
+
+            <p id="visitDraftHelp" class="text-xs text-gray-500 sm:mr-auto">
+                ¿El cliente no puede firmar ahora? Guárdala en borrador: no cuenta en las visitas ni avisa a nadie hasta que se firme.
+            </p>
 
         </div>
 

@@ -68,9 +68,11 @@ def ctx(db, monkeypatch):
     )
     for (pid,) in orphans:
         db.add(PropertyReview(property_id=pid, status=S.SKIPPED, rounds=0, created_at=NOW))
-    db.query(PropertyReview).filter(PropertyReview.status == S.PENDING,
-                                    PropertyReview.notified_at.is_(None)).update(
-        {PropertyReview.notified_at: NOW - timedelta(days=30)}, synchronize_session=False)
+    # Ni las revisiones abiertas que ya haya (datos de demo, p. ej. una pendiente):
+    # dentro de la transacción del test pasan a `skipped` para que no cuenten en
+    # los recordatorios ni en los contadores por empresa (se deshace al terminar)
+    db.query(PropertyReview).filter(PropertyReview.status.in_(list(S.OPEN))).update(
+        {PropertyReview.status: S.SKIPPED}, synchronize_session=False)
     db.flush()
 
     moyza = db.query(Company).filter_by(code="MOYZA").one()

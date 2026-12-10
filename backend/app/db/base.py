@@ -25,6 +25,7 @@ from app.models.alert_assignment_log import AlertAssignmentLog
 from app.models.alert_property import AlertProperty
 from app.models.buyer import Buyer
 from app.models.buyer_search_criteria import BuyerSearchCriteria
+from app.models.buyer_finance import BuyerFinance
 from app.models.user_activity_log import UserActivityLog
 from app.models.property_change_log import PropertyChangeLog
 from app.models.agent_performance_report import AgentPerformanceReport

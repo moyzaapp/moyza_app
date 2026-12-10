@@ -41,6 +41,7 @@ from app.core.constants import ManualResultKind
 from app.core.constants import PerformanceObjectives
 from app.core.constants import PeriodType
 from app.core.constants import PropertyStatus
+from app.core.constants import VisitStatus
 from app.db.deps import get_db
 from app.models.agent import Agent
 from app.models.closing import Closing
@@ -415,12 +416,7 @@ async def commercial_results(
 
 KIND_LABELS = {"venta": "Venta", "alquiler": "Alquiler", "otros": "Otros"}
 
-VISIT_STATUS_LABELS = {
-    "draft": "Borrador",
-    "preview": "Vista previa",
-    "signed": "Firmada",
-    "completed": "Completada",
-}
+VISIT_STATUS_LABELS = VisitStatus.LABELS
 
 ALERT_STATUS_LABELS = {
     AlertStatus.PENDING: "Pendiente",

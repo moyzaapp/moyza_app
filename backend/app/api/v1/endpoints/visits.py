@@ -25,6 +25,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from app.core.constants import VisitStatus
 from app.db.deps import get_db
 from app.services.visit_audit_service import (
     log_visit_event,
@@ -103,7 +104,7 @@ async def accept_terms(
     visit, user = _visit_for_api(request, db, visit_id)
 
     # Verificar que la visita está en estado preview
-    if visit.visit_status != 'preview':
+    if visit.visit_status != VisitStatus.PREVIEW:
         raise HTTPException(
             status_code=400,
             detail=f"La visita debe estar en estado 'preview' (estado actual: '{visit.visit_status}')"
@@ -145,6 +146,30 @@ async def accept_terms(
         db.rollback()
         logger.exception(f"Error accepting terms for visit {visit_id}")
         raise HTTPException(status_code=500, detail=str(e))
+
+
+def _after_signature(db: Session, visit, user, request: Request) -> None:
+    """Lo que pasa al firmar el cliente (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §E).
+
+    - Aviso «Visita en tu propiedad» al captador y el del acompañante, una
+      sola vez por visita (`notify_visit_signed_once`): hasta la firma era
+      un borrador y no se avisó a nadie.
+    - La visita empieza a contar en las métricas por su `created_at`: si ese
+      período ya está congelado (borrador de una semana cerrada), se
+      recalculan sus hojas de visita (PLAN_HOJAS_VISITA_POR_AGENTE.md, D5).
+    Ninguno de los dos rompe la firma: los errores quedan en el log.
+    """
+    from app.services.notification_service import notify_visit_signed_once
+    from app.services.performance_report_service import PerformanceReportService
+
+    notify_visit_signed_once(db, visit, actor=user, request=request)
+    try:
+        PerformanceReportService(db).refresh_visits_snapshot(
+            (visit.agent_id, visit.companion_agent_id), visit.created_at
+        )
+    except Exception:
+        db.rollback()
+        logger.exception("Error recalculando las hojas de visita congeladas: visit_id=%s", visit.id)
 
 
 @router.post("/{visit_id}/save-signature")
@@ -190,7 +215,7 @@ async def save_signature(
         visit.signature_filepath = filepath
         visit.signature_captured_at = datetime.utcnow()
         visit.signature_ip = get_client_ip(request)
-        visit.visit_status = 'signed'
+        visit.visit_status = VisitStatus.SIGNED
 
         db.commit()
 
@@ -208,6 +233,8 @@ async def save_signature(
         )
 
         logger.info(f"Signature saved for visit {visit_id}: {filepath}")
+
+        _after_signature(db, visit, user, request)
 
         # Visita conjunta: antes de finalizar, los agentes confirman sus
         # firmas registradas (PLAN_FIRMA_AGENTES_VISITA.md §3.2)
@@ -244,7 +271,7 @@ async def confirm_agent_signatures(
     if not data.confirmed:
         raise HTTPException(status_code=400, detail="Marca la casilla de confirmación para continuar")
 
-    if visit.visit_status != 'signed':
+    if visit.visit_status != VisitStatus.SIGNED:
         raise HTTPException(
             status_code=400,
             detail=f"El cliente debe haber firmado la visita (estado actual: '{visit.visit_status}')"
@@ -321,7 +348,7 @@ async def finalize_visit(
     visit, user = _visit_for_api(request, db, visit_id)
 
     # Verificar que está en estado 'signed'
-    if visit.visit_status != 'signed':
+    if visit.visit_status != VisitStatus.SIGNED:
         raise HTTPException(
             status_code=400,
             detail=f"La visita debe estar firmada (estado actual: '{visit.visit_status}')"
@@ -466,7 +493,7 @@ async def finalize_visit(
         visit.visit_sheet_sent_to = ", ".join(sent_to) if sent_to else None
 
         # Cambiar estado a completado
-        visit.visit_status = 'completed'
+        visit.visit_status = VisitStatus.COMPLETED
         db.commit()
 
         # Registrar completación

@@ -89,6 +89,8 @@
                     </button>
                 </div>
             </div>
+            {# Situación económica, solo con datos (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §B); se edita en el perfil #}
+            {% with finance = buyer.finance %}{% include "components/buyer_finance_summary.html" %}{% endwith %}
         </div>
 
         {# Dónde se trabaja al comprador (PLAN_FICHA_COMPRADOR_CONSULTA.md): la ficha es de
@@ -181,7 +183,8 @@
                         <p class="text-sm text-gray-500">Obligatorios en {{ profile_required_operations | join(" y ") | lower }}{% if optional_operations %}; en {{ optional_operations | join(" y ") | lower }}, opcionales{% endif %}.</p>
                         <p class="text-sm text-gray-500 mb-4">Al guardar queda registrado en la alerta #{{ work_alert.id }} («Contactado» la primera vez, «Perfil guardado» después) y pasas a su Propuesta.</p>
                         {% call search_profile_fields(criteria, location, property_types, alert_operation=(work_alert.business_type or ""), prefix="bc",
-                                                      required_operations=profile_required_operations, minimums_if_filled=True) %}
+                                                      required_operations=profile_required_operations, minimums_if_filled=True,
+                                                      finance=buyer.finance) %}
                         <div class="sm:max-w-sm">
                             <p class="block text-sm font-medium text-gray-700 mb-1">Agente responsable</p>
                             <p class="rounded-xl border border-gray-200 bg-gray-50 px-3 py-2.5 text-sm text-gray-700">

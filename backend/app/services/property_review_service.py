@@ -27,6 +27,10 @@ dice con un comentario, el admin la corrige y el captador vuelve a dar el OK.
   (`notify_pending`), uno al corregir el admin y un único recordatorio a las
   48 h hábiles (`remind_overdue`, P5). Al resolverse, los avisos sin leer de
   esa revisión se marcan leídos para que no se queden en la campana.
+- En la misma pasada que el aviso al captador, «Inmueble nuevo»
+  (`property_new`) a todos los agentes activos de las dos empresas salvo el
+  captador, sin esperar al OK (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §C,
+  `notify_new_property_to_all`; interruptor `PROPERTY_NEW_NOTIFY_ENABLED`).
 - Al dar el OK se buscan los compradores compatibles
   (PLAN_COMPRADORES_COMPATIBLES_PROPIEDAD_NUEVA.md, `property_match_service`):
   import protegido y en un `try`, el OK nunca falla por eso.
@@ -36,6 +40,7 @@ from datetime import datetime
 from datetime import timedelta
 from typing import Iterable
 from typing import Optional
+from urllib.parse import urlencode
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -50,6 +55,7 @@ from app.models.property import Property
 from app.models.property_review import PropertyReview
 from app.services.company_scope import company_match
 from app.services.notification_service import NotificationKind
+from app.services.notification_service import active_agent_users
 from app.services.notification_service import notify
 from app.services.notification_service import users_for_agent
 from app.services.property_link import _place
@@ -59,6 +65,8 @@ logger = logging.getLogger(__name__)
 
 COMMENT_MAX = 1000
 ENTITY = "property_review"
+# Entidad del aviso «Inmueble nuevo» (§C): la propiedad, no la revisión
+NEW_ENTITY = "property"
 REVIEW_KINDS = (NotificationKind.PROPERTY_REVIEW_PENDING, NotificationKind.PROPERTY_REVIEW_FIXED)
 
 
@@ -172,7 +180,8 @@ def notify_pending(db: Session, now: Optional[datetime] = None, actor=None) -> i
     propiedad, con enlace a la caja de revisión de la ficha. `notified_at` se
     marca aunque el captador no tenga usuario en la app (queda en el log; el
     admin lo verá en «Requiere atención» si pasa el plazo). Devuelve cuántas
-    notificaciones se crearon.
+    notificaciones de revisión se crearon (las de «Inmueble nuevo» al resto de
+    agentes, `notify_new_property_to_all`, van aparte y solo quedan en el log).
     """
     now = now or datetime.utcnow()
     reviews = (
@@ -207,8 +216,96 @@ def notify_pending(db: Session, now: Optional[datetime] = None, actor=None) -> i
             review.notified_at = now
         except Exception:
             logger.exception("No se pudo avisar de la revisión de la propiedad %s", prop.id)
+        # «Inmueble nuevo» al resto de agentes (§C): en su propio savepoint, para
+        # que un fallo aquí no se lleve el aviso al captador ni al revés
+        try:
+            with db.begin_nested():
+                notify_new_property_to_all(db, prop, now=now, actor=actor)
+        except Exception:
+            logger.exception("No se pudo avisar a los agentes de la propiedad nueva %s", prop.id)
     db.commit()
     return created
+
+
+def new_property_url(prop, company_ids) -> str:
+    """Destino del aviso «Inmueble nuevo» para un usuario que ve `company_ids`.
+
+    La ficha solo se abre en las empresas del usuario
+    (`get_property_in_company`); si la propiedad es de otra, la pestaña de
+    solo lectura «Propiedades de {empresa}» con la referencia (o el título) en
+    el buscador, como «Ver en Propiedades» (PLAN_CARTERA_COMPLETA_LISTADO.md D5).
+    """
+    if prop.company_id in company_ids:
+        return f"/properties/{prop.id}"
+    term = (getattr(prop, "referencia", None) or "").strip() or _title(prop)
+    return "/properties?" + urlencode({"tab": "other_company", "company_id": prop.company_id, "search": term})
+
+
+def notify_new_property_to_all(db: Session, prop, now: Optional[datetime] = None, actor=None) -> int:
+    """`property_new` a todos los agentes activos de las dos empresas salvo el captador (§C).
+
+    Un aviso por propiedad y usuario (entidad `("property", id)`: la
+    deduplicación de 24 h de `notify` evita repetirlo si la pasada se ejecuta
+    dos veces). Cada aviso se crea en una empresa que el destinatario ve, para
+    que le salga en la campana y el Inicio: la de la propiedad si es suya; si
+    no, su empresa principal. El título dice la empresa de la propiedad. Solo
+    con `PROPERTY_NEW_NOTIFY_ENABLED` y la propiedad activa. Sin confirmar
+    (`flush`). Devuelve cuántas notificaciones se crearon.
+    """
+    if not settings.PROPERTY_NEW_NOTIFY_ENABLED or prop is None or prop.status != PropertyStatus.ACTIVE:
+        return 0
+    now = now or datetime.utcnow()
+    captador_ids = {u.id for u in users_for_agent(db, prop.agent)}
+    groups = {}
+    for user, company_ids in active_agent_users(db):
+        if user.id in captador_ids:
+            continue
+        company_id = prop.company_id if prop.company_id in company_ids else company_ids[0]
+        groups.setdefault((company_id, new_property_url(prop, company_ids)), []).append(user)
+    if not groups:
+        return 0
+    company_name = prop.company.name if prop.company is not None else "otra empresa"
+    title = f"Inmueble nuevo en {company_name} · {_title(prop)}"
+    body = property_summary(prop) or None
+    created = 0
+    for (company_id, url), users in groups.items():
+        created += len(notify(
+            db,
+            users=users,
+            company_id=company_id,
+            kind=NotificationKind.PROPERTY_NEW,
+            title=title,
+            body=body,
+            url=url,
+            actor=actor,
+            entity=(NEW_ENTITY, prop.id),
+            now=now,
+        ))
+    if created:
+        logger.info("Propiedad nueva %s: avisados %s agentes", prop.id, created)
+    return created
+
+
+def new_property_notice_counts(db: Session, property_ids) -> dict:
+    """{property_id: (avisados, leídos)} de los avisos `property_new` (pantalla de seguimiento).
+
+    Avisados = usuarios distintos con aviso de esa propiedad.
+    """
+    ids = [i for i in property_ids if i is not None]
+    if not ids:
+        return {}
+    rows = (
+        db.query(Notification.entity_id, Notification.user_id, Notification.read_at)
+        .filter(Notification.kind == NotificationKind.PROPERTY_NEW, Notification.entity_type == NEW_ENTITY,
+                Notification.entity_id.in_(ids))
+        .all()
+    )
+    users, read = {}, {}
+    for entity_id, user_id, read_at in rows:
+        users.setdefault(entity_id, set()).add(user_id)
+        if read_at is not None:
+            read.setdefault(entity_id, set()).add(user_id)
+    return {pid: (len(users[pid]), len(read.get(pid, ()))) for pid in users}
 
 
 def remind_overdue(db: Session, now: Optional[datetime] = None, hours: Optional[int] = None) -> int:

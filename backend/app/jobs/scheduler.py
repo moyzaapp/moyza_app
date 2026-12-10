@@ -223,7 +223,7 @@ def _freeze_previous_period(period_type: str, now: datetime = None):
         period_start = svc.previous_period_start(period_type, now)
         _, period_end = svc.period_bounds(period_type, period_start)
         logger.info(
-            f"Congelando reportes {period_type}: {period_start.date()} – {period_end.date()}"
+            f"Congelando reportes {period_type}: {period_start} – {period_end} (UTC)"
         )
         svc.freeze_all_for_period(period_type, period_start, period_end)
         logger.info(f"Reportes {period_type} congelados correctamente")
@@ -234,8 +234,23 @@ def _freeze_previous_period(period_type: str, now: datetime = None):
         db.close()
 
 
+CRON_WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+
+def weekly_freeze_cron() -> dict:
+    """Disparador del job semanal: un minuto después del inicio de la semana
+    comercial (por defecto viernes 14:01), siempre en hora de Madrid."""
+    return {
+        "day_of_week": CRON_WEEKDAYS[settings.WEEK_START_WEEKDAY],
+        "hour": settings.WEEK_START_HOUR,
+        "minute": 1,
+        "timezone": "Europe/Madrid",
+    }
+
+
 def freeze_weekly_reports(now: datetime = None):
-    """Cada lunes a las 00:01 congela los reportes de la semana anterior."""
+    """Cada viernes a las 14:01 (Madrid) congela la semana comercial que acaba de terminar
+    (viernes 14:00 a viernes 14:00; PLAN_SEIS_CAMBIOS_DICIEMBRE.md §A)."""
     return _freeze_previous_period(PeriodType.WEEKLY, now)
 
 
@@ -333,13 +348,12 @@ def start_scheduler():
         replace_existing=True
     )
 
-    # Congelar reportes semanales: cada lunes a las 00:01
+    # Congelar reportes semanales: al minuto de empezar la semana comercial,
+    # viernes 14:01 hora de Madrid (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §A)
     scheduler.add_job(
         freeze_weekly_reports,
         "cron",
-        day_of_week="mon",
-        hour=0,
-        minute=1,
+        **weekly_freeze_cron(),
         id="freeze_weekly_reports",
         replace_existing=True
     )

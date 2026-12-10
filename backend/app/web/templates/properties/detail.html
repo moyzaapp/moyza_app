@@ -691,6 +691,10 @@ Detalle Propiedad
                     <tr class="border-b border-gray-100 hover:bg-gray-50 transition-colors">
                         <td class="px-4 sm:px-6 py-3 sm:py-4 text-xs sm:text-sm text-gray-700 whitespace-nowrap">
                             {{ visit.created_at | madrid_dt('%d/%m/%Y %H:%M') if visit.created_at else '-' }}
+                            {# Borrador sin firmar (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §E) #}
+                            {% if visit.is_unsigned %}
+                            <div class="mt-1">{{ ui.badge(VisitStatus.DRAFT_BADGE_LABEL, VisitStatus.DRAFT_BADGE_TONE, dot=True, extra="whitespace-nowrap") }}</div>
+                            {% endif %}
                         </td>
                         <td class="px-4 sm:px-6 py-3 sm:py-4 text-xs sm:text-sm text-gray-700 whitespace-nowrap">
                             <div class="flex items-center gap-1">
@@ -772,6 +776,17 @@ Detalle Propiedad
                                     </a>
                                 {% elif not visit_editable %}
                                     <span class="text-xs text-gray-500">Solo lectura</span>
+                                {% elif visit.is_unsigned %}
+                                    <a
+                                        href="/visits/preview/{{ visit.id }}"
+                                        class="bg-amber-50 text-amber-800 border border-amber-200 px-3 sm:px-4 py-2 rounded-lg hover:bg-amber-100 transition-colors text-xs sm:text-sm font-medium flex items-center gap-1"
+                                        title="Continuar: el cliente revisa y firma la hoja"
+                                    >
+                                        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                                            <path stroke-linecap="round" stroke-linejoin="round" d="M13.5 4.5 21 12m0 0-7.5 7.5M21 12H3" />
+                                        </svg>
+                                        Continuar
+                                    </a>
                                 {% else %}
                                     <form action="/visits/{{ visit.id }}/generate-pdf" method="POST" class="inline-block">
                                         <button

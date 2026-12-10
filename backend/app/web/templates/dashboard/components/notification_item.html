@@ -1,21 +1,28 @@
 {#
   Una notificación in-app (Novedades del Inicio y /notifications).
   `n` = notification_service.serialize(...): id, title, body, url (abre y
-  marca leída), icon, tone, created_at (ISO UTC), read y company (solo si el
-  usuario ve varias empresas a la vez: distintivo de empresa, vista unificada
-  de PLAN_VISTA_UNIFICADA_AGENTES.md).
+  marca leída), icon, tone, emphasis, label, created_at (ISO UTC), read y
+  company (solo si el usuario ve varias empresas a la vez: distintivo de
+  empresa, vista unificada de PLAN_VISTA_UNIFICADA_AGENTES.md).
   Sin leer: fondo azul suave + punto (components.md: fila destacada).
+  Ficha por revisar (`emphasis == "review"`): fondo violeta claro y borde
+  izquierdo violeta, leída o no; sin leer, punto violeta. El padding izquierdo
+  descuenta el borde (4 px) para que el icono quede alineado con el resto.
+  `label`: chip tras el título (violeta en la revisión, gris en el resto).
+  La campana (static/js/notifications.js) pinta lo mismo.
+  PLAN_SEIS_CAMBIOS_DICIEMBRE.md §D.
 #}
 {% from "dashboard/components/icons.html" import icon_box %}
 {% import "components/ui_macros.html" as ui %}
 
 {% macro notification_item(n, when) -%}
+{% set review = n.emphasis == "review" %}
 <li>
-    <a href="{{ n.url }}" class="flex items-start gap-3 px-4 sm:px-6 py-3 transition-colors {% if n.read %}hover:bg-gray-50{% else %}bg-blue-50/60 hover:bg-blue-50{% endif %}">
+    <a href="{{ n.url }}" class="flex items-start gap-3 py-3 transition-colors {% if review %}pl-3 pr-4 sm:pl-5 sm:pr-6 border-l-4 border-violet-400 bg-violet-50 hover:bg-violet-100{% elif n.read %}px-4 sm:px-6 hover:bg-gray-50{% else %}px-4 sm:px-6 bg-blue-50/60 hover:bg-blue-50{% endif %}">
         {{ icon_box(n.icon, n.tone) }}
         <span class="min-w-0 flex-1">
             <span class="block text-sm {% if n.read %}text-gray-700{% else %}font-semibold text-gray-900{% endif %}">
-                {% if not n.read %}<span class="sr-only">Sin leer: </span>{% endif %}{{ n.title }}
+                {% if not n.read %}<span class="sr-only">Sin leer: </span>{% endif %}{{ n.title }}{% if n.label %} {{ ui.badge(n.label, "violet" if review else "gray", extra="ml-1 align-middle whitespace-nowrap") }}{% endif %}
             </span>
             {% if n.body %}<span class="block text-xs text-gray-500 mt-0.5">{{ n.body }}</span>{% endif %}
             {% if n.company %}
@@ -24,7 +31,7 @@
             <span class="block text-xs text-gray-500 mt-0.5">{{ when }}</span>
             {% endif %}
         </span>
-        {% if not n.read %}<span class="w-2 h-2 rounded-full bg-blue-600 shrink-0 mt-2" aria-hidden="true"></span>{% endif %}
+        {% if not n.read %}<span class="w-2 h-2 rounded-full {{ 'bg-violet-600' if review else 'bg-blue-600' }} shrink-0 mt-2" aria-hidden="true"></span>{% endif %}
     </a>
 </li>
 {%- endmacro %}
