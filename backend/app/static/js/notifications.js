@@ -85,12 +85,13 @@
   // revisar, gris en el resto de avisos de propiedades (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §D)
   function labelChip(text, review) {
     return el('span', 'inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ml-1 align-middle whitespace-nowrap ' +
-      (review ? 'bg-violet-100 text-violet-800' : 'bg-gray-100 text-gray-700'), text);
+      (review ? 'bg-white text-violet-800 ring-1 ring-violet-300' : 'bg-gray-100 text-gray-700'), text);
   }
 
-  // Clases de la fila: ficha por revisar (violeta + borde, leída o no), sin leer (azul suave) o leída
+  // Clases de la fila: ficha por revisar (fondo violeta suave + borde, leída o no;
+  // icono y chip en blanco para que no se fundan), sin leer (azul suave) o leída
   function rowClass(n, review) {
-    if (review) return 'pl-3 pr-4 border-l-4 border-violet-400 bg-violet-50 hover:bg-violet-100';
+    if (review) return 'pl-3 pr-4 border-l-4 border-violet-400 bg-violet-100 hover:bg-violet-200';
     return 'px-4 ' + (n.read ? 'hover:bg-gray-50' : 'bg-blue-50/60 hover:bg-blue-50');
   }
 
@@ -108,7 +109,8 @@
       var review = n.emphasis === 'review';
       var a = el('a', 'flex items-start gap-3 py-3 transition-colors ' + rowClass(n, review));
       a.href = n.url;
-      var box = el('span', 'w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ' + (TONES[n.tone] || TONES.gray));
+      var box = el('span', 'w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ' +
+        (review ? 'bg-white text-violet-600 ring-1 ring-violet-200' : (TONES[n.tone] || TONES.gray)));
       box.setAttribute('aria-hidden', 'true');
       var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
       svg.setAttribute('class', 'w-5 h-5'); svg.setAttribute('fill', 'none'); svg.setAttribute('stroke', 'currentColor');

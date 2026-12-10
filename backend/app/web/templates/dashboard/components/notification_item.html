@@ -18,11 +18,11 @@
 {% macro notification_item(n, when) -%}
 {% set review = n.emphasis == "review" %}
 <li>
-    <a href="{{ n.url }}" class="flex items-start gap-3 py-3 transition-colors {% if review %}pl-3 pr-4 sm:pl-5 sm:pr-6 border-l-4 border-violet-400 bg-violet-50 hover:bg-violet-100{% elif n.read %}px-4 sm:px-6 hover:bg-gray-50{% else %}px-4 sm:px-6 bg-blue-50/60 hover:bg-blue-50{% endif %}">
-        {{ icon_box(n.icon, n.tone) }}
+    <a href="{{ n.url }}" class="flex items-start gap-3 py-3 transition-colors {% if review %}pl-3 pr-4 sm:pl-5 sm:pr-6 border-l-4 border-violet-400 bg-violet-100 hover:bg-violet-200{% elif n.read %}px-4 sm:px-6 hover:bg-gray-50{% else %}px-4 sm:px-6 bg-blue-50/60 hover:bg-blue-50{% endif %}">
+        {{ icon_box(n.icon, "review" if review else n.tone) }}
         <span class="min-w-0 flex-1">
             <span class="block text-sm {% if n.read %}text-gray-700{% else %}font-semibold text-gray-900{% endif %}">
-                {% if not n.read %}<span class="sr-only">Sin leer: </span>{% endif %}{{ n.title }}{% if n.label %} {{ ui.badge(n.label, "violet" if review else "gray", extra="ml-1 align-middle whitespace-nowrap") }}{% endif %}
+                {% if not n.read %}<span class="sr-only">Sin leer: </span>{% endif %}{{ n.title }}{% if n.label %} {% if review %}<span class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium bg-white text-violet-800 ring-1 ring-violet-300 ml-1 align-middle whitespace-nowrap">{{ n.label }}</span>{% else %}{{ ui.badge(n.label, "gray", extra="ml-1 align-middle whitespace-nowrap") }}{% endif %}{% endif %}
             </span>
             {% if n.body %}<span class="block text-xs text-gray-500 mt-0.5">{{ n.body }}</span>{% endif %}
             {% if n.company %}

@@ -300,13 +300,21 @@
                     placeholder="Ej: 600 112 233", attrs='autocomplete="off" inputmode="tel" maxlength="30"',
                     id=prefix ~ "FinCoPhone") }}
 
-        <div data-fin-co-contract {% if not co_contract_shown %}class="hidden"{% endif %}>
-            {{ ui.select("fin_co_buyer_contract", "Contrato del otro comprador", ContractType.choices(),
-                         value=(f.co_buyer_contract if f else none), empty="Sin indicar", id=prefix ~ "FinCoContract") }}
+        {# Fila propia (ancho de una columna en escritorio): al aparecer empuja lo de
+           abajo hacia abajo, no a «Préstamos» hacia la derecha (ajuste 2026-12-10) #}
+        <div data-fin-co-contract class="sm:col-span-2{% if not co_contract_shown %} hidden{% endif %}">
+            <div class="sm:w-1/2 sm:pr-2">
+                {{ ui.select("fin_co_buyer_contract", "Contrato del otro comprador", ContractType.choices(),
+                             value=(f.co_buyer_contract if f else none), empty="Sin indicar", id=prefix ~ "FinCoContract") }}
+            </div>
         </div>
-        {{ ui.select("fin_has_loans", "Préstamos", LoansPreference.choices(),
-                     value=(((LoansPreference.YES if f.has_loans else LoansPreference.NO) if f and f.has_loans is not none else LoansPreference.ANY)),
-                     empty=none, attrs="data-fin-loans", id=prefix ~ "FinLoans") }}
+        <div class="sm:col-span-2">
+            <div class="sm:w-1/2 sm:pr-2">
+                {{ ui.select("fin_has_loans", "Préstamos", LoansPreference.choices(),
+                             value=(((LoansPreference.YES if f.has_loans else LoansPreference.NO) if f and f.has_loans is not none else LoansPreference.ANY)),
+                             empty=none, attrs="data-fin-loans", id=prefix ~ "FinLoans") }}
+            </div>
+        </div>
 
         <div class="sm:col-span-2 {% if not loans_detail_shown %}hidden{% endif %}" data-fin-loans-detail>
             {{ ui.field("fin_loans_detail", "Detalle de préstamos", type="textarea", value=(f.loans_detail or "" if f else ""),

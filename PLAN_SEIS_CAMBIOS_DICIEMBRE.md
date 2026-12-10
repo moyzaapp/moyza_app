@@ -586,9 +586,11 @@ Hecho:
 - `backend/app/web/routes/dashboard.py`: el cuadro «Propiedades nuevas» pide `recent` con
   `priority_kinds=REVIEW_KINDS`. «Novedades», la campana y `/notifications` mantienen su orden.
 - `dashboard/components/notification_item.html` (Inicio y `/notifications`): revisión →
-  `border-l-4 border-violet-400 bg-violet-50 hover:bg-violet-100` (leída o no) y punto
-  `bg-violet-600` sin leer; chip `ui.badge(n.label, …)` tras el título (violeta en la
-  revisión, gris en el resto). El resto de avisos no cambia.
+  `border-l-4 border-violet-400 bg-violet-100 hover:bg-violet-200` (leída o no) y punto
+  `bg-violet-600` sin leer; icono tono `review` y chip «Revisar ficha» en blanco con
+  anillo violeta para que no se fundan con el fondo; chip `ui.badge(n.label, "gray")`
+  en el resto. El resto de avisos no cambia. (Ajuste 2026-12-10: el usuario pidió la
+  fila entera con un fondo violeta más visible; al principio era `bg-violet-50`.)
 - `static/js/notifications.js` (campana): mismas clases y chip (`labelChip`, `rowClass`),
   con los campos que ya devuelve `/api/notifications/recent` vía `serialize`.
 - Skill: `tokens.md` («violeta de fondo en una fila = ficha por revisar», y la fila de
