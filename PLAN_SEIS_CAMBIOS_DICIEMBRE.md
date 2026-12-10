@@ -591,6 +591,11 @@ Hecho:
   anillo violeta para que no se fundan con el fondo; chip `ui.badge(n.label, "gray")`
   en el resto. El resto de avisos no cambia. (Ajuste 2026-12-10: el usuario pidió la
   fila entera con un fondo violeta más visible; al principio era `bg-violet-50`.)
+- Ajuste 2026-12-10, listado de propiedades (`properties/table.html`, pestaña de la
+  empresa): la fila entera va en `bg-violet-100 hover:bg-violet-200` cuando la ficha
+  está `pending` o `fixed` y la propiedad activa (las mismas que llevan badge violeta).
+  «Con observaciones» mantiene solo su badge ámbar. La pestaña de la otra empresa no
+  muestra la revisión y no cambia. No satura: solo las pendientes llevan fondo.
 - `static/js/notifications.js` (campana): mismas clases y chip (`labelChip`, `rowClass`),
   con los campos que ya devuelve `/api/notifications/recent` vía `serialize`.
 - Skill: `tokens.md` («violeta de fondo en una fila = ficha por revisar», y la fila de
