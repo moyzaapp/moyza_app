@@ -8,8 +8,9 @@ from fastapi.templating import Jinja2Templates
 from app.core import geo
 from app.core.address import street_only
 from app.core.config import settings
-from app.core.constants import (AlertOrigin, BusinessType, ContractType, ElevatorPreference, FinancingStatus,
-                                GaragePreference, LoansPreference, PhoneCountryCodes, VisitStatus)
+from app.core.constants import (AlertOrigin, BusinessType, CashPreference, ContractType, ElevatorPreference,
+                                FinancingStatus, GaragePreference, LoansPreference, PaymentsCount,
+                                PhoneCountryCodes, TerracePreference, VisitStatus, age_choices)
 from app.core.phone import phone_display, split_phone, tel_href, whatsapp_url
 from app.services.property_link import property_public_url
 
@@ -146,10 +147,16 @@ templates.env.globals["AlertOrigin"] = AlertOrigin
 # Select "Ascensor" del perfil del comprador (PLAN_PERFIL_ZONAS.md, fase C)
 templates.env.globals["ElevatorPreference"] = ElevatorPreference
 templates.env.globals["GaragePreference"] = GaragePreference
+# Select "Terraza" del perfil (PLAN_PERFIL_DORMITORIOS_TERRAZA.md)
+templates.env.globals["TerracePreference"] = TerracePreference
 # Selects de la situación económica del comprador (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §B)
 templates.env.globals["ContractType"] = ContractType
 templates.env.globals["FinancingStatus"] = FinancingStatus
 templates.env.globals["LoansPreference"] = LoansPreference
+# Nº de pagas, edad y «Al contado» Sí/No (PLAN_SITUACION_ECONOMICA_NOMINA_EDAD.md)
+templates.env.globals["PaymentsCount"] = PaymentsCount
+templates.env.globals["CashPreference"] = CashPreference
+templates.env.globals["age_choices"] = age_choices()
 # Estados de la hoja de visita: borrador, firmada… (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §E)
 templates.env.globals["VisitStatus"] = VisitStatus
 

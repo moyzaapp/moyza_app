@@ -24,7 +24,7 @@ from app.services.buyer_matching import matching_properties
 def _prop(**overrides):
     data = dict(status="Activa", agent_id=1, pais=None, cod_postal="23001", city="Jaén", zona="Centro",
                 property_type="Piso", business_type="Venta", price=120000, num_dormitorios=3,
-                num_banos_aseos=2, num_ascensores=1, num_garaje_aparcam=0)
+                num_banos_aseos=2, num_ascensores=1, num_garaje_aparcam=0, num_terrazas=0)
     data.update(overrides)
     return SimpleNamespace(**data)
 
@@ -148,6 +148,14 @@ def test_garaje(garage, places, expected):
     assert _match(_criteria(garage=garage), num_garaje_aparcam=places) is expected
 
 
+@pytest.mark.parametrize("terrace, terraces, expected", [
+    (None, None, True), (None, 0, True), (True, 1, True), (True, 2, True), (True, 0, False), (True, None, False),
+])
+def test_terraza(terrace, terraces, expected):
+    """PLAN_PERFIL_DORMITORIOS_TERRAZA.md: sin dato o 0 = sin terraza."""
+    assert _match(_criteria(terrace=terrace), num_terrazas=terraces) is expected
+
+
 # ---------------------------------------------------------------------------
 # Test cruzado contra `matching_properties` (SQL)
 # ---------------------------------------------------------------------------
@@ -178,13 +186,14 @@ _CROSS_PROPERTIES = [
     dict(cod_postal=None, city=None, zona=None),
     dict(cod_postal="28001", city="Madrid", zona="Centro"),
     dict(property_type="Casa", price=250000, num_dormitorios=4, num_banos_aseos=3, num_ascensores=None,
-         num_garaje_aparcam=2),
+         num_garaje_aparcam=2, num_terrazas=2),
     dict(property_type=None, business_type=None, price=None, num_dormitorios=None, num_banos_aseos=None,
-         num_ascensores=None, num_garaje_aparcam=None),
+         num_ascensores=None, num_garaje_aparcam=None, num_terrazas=None),
     dict(business_type="Alquiler", price=650, num_dormitorios=1, num_ascensores=0),
     dict(status="Vendida"),
     dict(status="Activa", no_agent=True),
     dict(num_dormitorios=0, property_type="Estudio", price=90000, num_ascensores=2, num_garaje_aparcam=1),
+    dict(num_terrazas=1, num_dormitorios=2),
 ]
 
 _CROSS_CRITERIA = [
@@ -204,6 +213,8 @@ _CROSS_CRITERIA = [
     dict(elevator=False),
     dict(garage=True, elevator=True, max_bedrooms=0),
     dict(min_bedrooms=1, max_bedrooms=3, min_bathrooms=2, elevator=False),
+    dict(terrace=True),
+    dict(terrace=True, garage=True, min_bedrooms=3),
 ]
 
 
@@ -222,7 +233,7 @@ def test_cruzado_con_matching_properties(db):
         no_agent = data.pop("no_agent", False)
         fields = dict(status="Activa", pais=None, cod_postal="23001", city="Jaén", zona="Centro",
                       property_type="Piso", business_type="Venta", price=120000, num_dormitorios=3,
-                      num_banos_aseos=2, num_ascensores=1, num_garaje_aparcam=0)
+                      num_banos_aseos=2, num_ascensores=1, num_garaje_aparcam=0, num_terrazas=0)
         fields.update(data)
         db.add(Property(title=f"PYTEST-CMP {i}", company_id=(moes if i % 2 else moyza).id,
                         agent_id=None if no_agent else agent.id, **fields))

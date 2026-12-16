@@ -236,7 +236,7 @@ def test_explain_alert_resultados(ctx):
     assert rows["sin_comprador"]["excluded"] == ["Alerta sin comprador: no puede tener perfil"]
     assert rows["inactiva"]["excluded"] == [f"Agente inactivo ({ctx.agents['ines'].name})"]
     assert rows["alquiler"]["excluded"] == ["Alerta de Alquiler: en esa operación no hay perfil ni cruce"]
-    assert rows["incompleto"]["excluded"] == ["Perfil incompleto: falta dormitorios máximos"]
+    assert rows["incompleto"]["excluded"] == ["Perfil incompleto: falta dormitorios"]
     assert rows["caro"]["outcome"] == audit.OUTCOME_NO_MATCH
     assert rows["caro"]["excluded"] == []
 

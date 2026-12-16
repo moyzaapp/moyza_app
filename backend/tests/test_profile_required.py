@@ -88,18 +88,21 @@ def test_perfil_antiguo_con_la_regla_antigua(cutoff, fields, missing):
     assert buyer_matching.profile_is_complete(criteria) is (not missing)
 
 
-ALL_NEW = ["tipo de inmueble", "precio máximo", "dormitorios máximos", "población"]
+ALL_NEW = ["tipo de inmueble", "precio máximo", "dormitorios", "población"]
 NEW_OK = {"property_type": "Piso", "max_price": 150000, "max_bedrooms": 3, "cities": ["Jaen"]}
 
 
 @pytest.mark.parametrize("fields, missing", [
     (None, ALL_NEW),
     ({}, ALL_NEW),
-    ({"property_type": "Piso"}, ["precio máximo", "dormitorios máximos", "población"]),
+    ({"property_type": "Piso"}, ["precio máximo", "dormitorios", "población"]),
     (dict(NEW_OK, property_type="  "), ["tipo de inmueble"]),
     (dict(NEW_OK, max_price=0), ["precio máximo"]),
-    # Dormitorios máx. obligatorio (fase B); 0 vale (estudio); dormitorios mín. no cuenta
-    (dict(NEW_OK, max_bedrooms=None, min_bedrooms=2), ["dormitorios máximos"]),
+    # Dormitorios (PLAN_PERFIL_DORMITORIOS_TERRAZA.md): al menos el mín. o el máx.; 0 vale (estudio)
+    (dict(NEW_OK, max_bedrooms=None), ["dormitorios"]),
+    (dict(NEW_OK, max_bedrooms=None, min_bedrooms=2), []),
+    (dict(NEW_OK, max_bedrooms=None, min_bedrooms=0), []),
+    (dict(NEW_OK, min_bedrooms=2), []),
     (dict(NEW_OK, max_bedrooms=0), []),
     # Provincia o zonas sin población ya no bastan
     (dict(NEW_OK, cities=None, province="Jaén"), ["población"]),
@@ -109,7 +112,7 @@ NEW_OK = {"property_type": "Piso", "max_price": 150000, "max_bedrooms": 3, "citi
     (NEW_OK, []),
     (dict(NEW_OK, zones=["Centro"]), []),
     # Opcionales: no cuentan
-    ({"min_price": 1, "min_bedrooms": 2, "min_bathrooms": 1, "notes": "Terraza"}, ALL_NEW),
+    ({"min_price": 1, "min_bathrooms": 1, "notes": "Terraza"}, ALL_NEW),
 ])
 @pytest.mark.parametrize("created_at", [None, AFTER_CUTOFF])
 def test_perfil_nuevo_con_la_regla_nueva(cutoff, fields, missing, created_at):
@@ -238,7 +241,7 @@ def test_contactado_sin_campos_ni_perfil_rechazado(env):
     assert _flash(response) == {
         "category": "error",
         "message": "Para registrar «Contactado» completa el perfil del comprador. "
-                   "Falta: tipo de inmueble, precio máximo, dormitorios máximos, población",
+                   "Falta: tipo de inmueble, precio máximo, dormitorios, población",
     }
     assert _reload(env, alert).follow_ups == [] and _criteria(env) is None
 
@@ -247,7 +250,8 @@ def test_contactado_con_perfil_a_medias_rechazado(env):
     alert = _property_alert(env, "ana", "ana")
     response = _add_follow_up(env, env.users["ana"], alert, "CONTACTADO",
                               form={"property_type": "Piso", "min_bedrooms": "2"})
-    assert _flash(response)["message"].endswith("Falta: precio máximo, dormitorios máximos, población")
+    # Con el mínimo de dormitorios basta (PLAN_PERFIL_DORMITORIOS_TERRAZA.md)
+    assert _flash(response)["message"].endswith("Falta: precio máximo, población")
     assert _reload(env, alert).follow_ups == [] and _criteria(env) is None
 
 
@@ -349,13 +353,48 @@ def test_paso_perfil_con_perfil_completo_de_la_ficha_es_edicion(env):
     assert _actions(env, alert) == ["PERFIL_GUARDADO"]
 
 
+@pytest.mark.parametrize("low, high, error", [
+    ("3", "2", True), ("3", "3", False), ("2", "", False), ("", "2", False), ("0", "0", False), (None, None, False),
+])
+def test_rango_de_dormitorios(low, high, error):
+    """PLAN_PERFIL_DORMITORIOS_TERRAZA.md §3.1: mín. > máx. es error; iguales = exacto."""
+    expected = buyer_matching.BEDROOMS_RANGE_ERROR if error else None
+    assert buyer_matching.bedrooms_range_error(low, high) == expected
+    assert buyer_matching.BEDROOMS_RANGE_ERROR == "El mínimo de dormitorios no puede ser mayor que el máximo"
+
+
+def test_paso_perfil_con_solo_minimo_de_dormitorios(env):
+    """Basta el mínimo de dormitorios (PLAN_PERFIL_DORMITORIOS_TERRAZA.md, decisión 1)."""
+    alert = _property_alert(env, "ana", "ana")
+    form = dict(CONTACT_PROFILE, min_bedrooms="3", max_bedrooms="")
+    response = _save_profile(env, env.users["ana"], alert, form=form)
+    assert response.headers["location"] == f"/alerts/{alert.id}?step=proposal"
+    criteria = _criteria(env)
+    assert (criteria.min_bedrooms, criteria.max_bedrooms) == (3, None)
+    assert buyer_matching.profile_is_complete(criteria)
+    assert "≥ 3 dorm" in _reload(env, alert).follow_ups[0].notes
+
+
+def test_minimo_de_dormitorios_mayor_que_el_maximo_no_guarda(env):
+    alert = _property_alert(env, "ana", "ana")
+    form = dict(CONTACT_PROFILE, min_bedrooms="4", max_bedrooms="2")
+    response = _save_profile(env, env.users["ana"], alert, form=form)
+    assert response.headers["location"] == f"/alerts/{alert.id}{PROFILE_STEP}"
+    assert _flash(response) == {"category": "error", "message": buyer_matching.BEDROOMS_RANGE_ERROR}
+    # Contactado, igual
+    response = _add_follow_up(env, env.users["ana"], alert, "CONTACTADO", form=form)
+    assert response.headers["location"] == f"/alerts/{alert.id}{PROFILE_STEP}"
+    assert _flash(response) == {"category": "error", "message": buyer_matching.BEDROOMS_RANGE_ERROR}
+    assert _criteria(env) is None and _reload(env, alert).follow_ups == []
+
+
 def test_paso_perfil_sin_minimos_no_guarda(env):
     alert = _property_alert(env, "ana", "ana")
     response = _save_profile(env, env.users["ana"], alert,
                              form={"property_type": "Piso", "max_price": "150000"})
     assert response.headers["location"] == f"/alerts/{alert.id}{PROFILE_STEP}"
     assert _flash(response) == {"category": "error",
-                                "message": "Faltan datos del perfil: dormitorios máximos, población"}
+                                "message": "Faltan datos del perfil: dormitorios, población"}
     assert _criteria(env) is None and _reload(env, alert).follow_ups == []
 
 
@@ -416,7 +455,7 @@ def test_detalle_con_referencia_sin_perfil(env):
     assert response.status_code == 200
     assert ctx["show_steps"] is True and ctx["step"] == "contact"
     assert ctx["profile_complete"] is False
-    assert ctx["profile_missing"] == ["tipo de inmueble", "precio máximo", "dormitorios máximos", "población"]
+    assert ctx["profile_missing"] == ["tipo de inmueble", "precio máximo", "dormitorios", "población"]
 
     # Indicador de pasos, banner y tarjeta de la propiedad ARRIBA de los pasos
     for text in ("1. Contactar", "2. Perfil", "3. Propuesta", "Perfil pendiente",
@@ -450,7 +489,7 @@ def test_propuesta_sin_perfil_estado_vacio(env):
     # Por defecto, con gestión y sin perfil: paso Perfil con los mínimos marcados
     response, html = _detail(env, env.users["ana"], alert)
     assert response.context["step"] == "profile"
-    assert "Datos mínimos: tipo, precio máximo, dormitorios máximos, población y zona (si la población tiene zonas)" in html
+    assert "Datos mínimos: tipo, precio máximo, dormitorios, población y zona (si la población tiene zonas)" in html
     assert "Al guardar se registra el seguimiento «Contactado»" in html
     assert 'id="spPropertyType" data-profile-types data-types-min data-types-error="spTypesError" data-types-required' in html
     assert 'id="spMaxPrice" name="max_price"' in html and 'data-places-error="spPlacesError"' in html

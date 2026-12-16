@@ -159,7 +159,7 @@ def test_edicion_de_criterios_exige_operacion(db):
     client.post("/buyers/create", {"name": name})
     buyer = _buyers(db, name)[0]
     # Mínimos del perfil también en la ficha (PLAN_PERFIL_ZONAS.md): tipo, precio máximo,
-    # dormitorios máximos, población y zona ("Todas", por si la población tiene zonas)
+    # dormitorios (aquí el máx.), población y zona ("Todas", por si la población tiene zonas)
     minimums = {"property_type": "Piso", "max_price": "150000", "max_bedrooms": "3", "country": "España",
                 "province": "Jaén", "cities": "Jaén", "zones_all": "1"}
     client.post(f"/buyers/{buyer.id}/search-criteria", {"business_type": "Venta", **minimums})
