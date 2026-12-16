@@ -353,6 +353,22 @@ class GaragePreference:
         return ((cls.ANY, "Indiferente"), (cls.YES, "Con garaje"))
 
 
+class TerracePreference:
+    """Terraza en el perfil del comprador (PLAN_PERFIL_DORMITORIOS_TERRAZA.md, decisión 4).
+
+    Valores del select "Terraza" (opcional, "Indiferente" por defecto). Como el
+    garaje, sin opción "Sin terraza". En la base de datos
+    `buyer_search_criteria.terrace` es NULL (indiferente) o True
+    (`buyer_matching.parse_terrace` y `terrace_value` traducen).
+    """
+    ANY = ""
+    YES = "yes"
+
+    @classmethod
+    def choices(cls) -> tuple[tuple[str, str], ...]:
+        return ((cls.ANY, "Indiferente"), (cls.YES, "Con terraza"))
+
+
 class ContractType:
     """Contrato de trabajo del comprador y del otro comprador
     (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §B; `buyer_finances.contract` y
@@ -404,6 +420,48 @@ class LoansPreference:
     @classmethod
     def choices(cls) -> tuple[tuple[str, str], ...]:
         return ((cls.ANY, "Sin indicar"), (cls.NO, "No tiene"), (cls.YES, "Sí tiene"))
+
+
+class PaymentsCount:
+    """Select «Nº de pagas» de la nómina del comprador y del otro comprador
+    (PLAN_SITUACION_ECONOMICA_NOMINA_EDAD.md, decisión 2; `buyer_finances.payments`
+    y `co_buyer_payments`, 12 o 14). No entra en el cruce."""
+    ANY = ""
+    TWELVE = "12"
+    FOURTEEN = "14"
+
+    @classmethod
+    def choices(cls) -> tuple[tuple[str, str], ...]:
+        return ((cls.ANY, "Sin indicar"), (cls.TWELVE, "12"), (cls.FOURTEEN, "14"))
+
+    @classmethod
+    def values(cls) -> tuple:
+        return (cls.TWELVE, cls.FOURTEEN)
+
+
+class CashPreference:
+    """Select «Al contado» de la situación económica: sin indicar / no / sí
+    (PLAN_SITUACION_ECONOMICA_NOMINA_EDAD.md, decisión 5). En la base de datos
+    `buyer_finances.pays_cash` es NULL / False / True (`buyer_finance_service`
+    traduce)."""
+    ANY = ""
+    NO = "no"
+    YES = "yes"
+
+    @classmethod
+    def choices(cls) -> tuple[tuple[str, str], ...]:
+        return ((cls.ANY, "Sin indicar"), (cls.NO, "No"), (cls.YES, "Sí"))
+
+
+# Edad del comprador y del otro comprador (PLAN_SITUACION_ECONOMICA_NOMINA_EDAD.md,
+# decisión 3; `buyer_finances.age` y `co_buyer_age`)
+AGE_MIN = 18
+AGE_MAX = 70
+
+
+def age_choices() -> list[tuple[str, str]]:
+    """Opciones del select «Edad»: de AGE_MIN a AGE_MAX (sin la opción vacía)."""
+    return [(str(age), str(age)) for age in range(AGE_MIN, AGE_MAX + 1)]
 
 
 class ExternalPropertySource:

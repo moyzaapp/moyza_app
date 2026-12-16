@@ -61,6 +61,11 @@ class BuyerSearchCriteria(Base):
     # `Property.num_garaje_aparcam` (>= 1; vacío o 0 cuenta como sin garaje).
     garage = Column(Boolean, nullable=True)
 
+    # Terraza (PLAN_PERFIL_DORMITORIOS_TERRAZA.md): NULL = indiferente, True =
+    # con terraza. Se cruza con `Property.num_terrazas` (>= 1; vacío o 0 cuenta
+    # como sin terraza, igual que el garaje).
+    terrace = Column(Boolean, nullable=True)
+
     # Superficie
     min_m2 = Column(Numeric, nullable=True)
     max_m2 = Column(Numeric, nullable=True)

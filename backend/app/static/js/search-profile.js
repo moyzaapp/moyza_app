@@ -46,11 +46,14 @@
  *   - `data-minimums-if-filled`: perfil opcional que, si se rellena algún dato
  *     (ni país ni operación cuentan), debe ir completo.
  * Al cambiar la operación o los datos se ponen o quitan `required` y el
- * asterisco de los campos `[data-profile-min]` (tipo, precio máximo y
- * dormitorios máximos) y de la
- * población (`[data-profile-mark]`); el de Zona (`[data-zone-mark]`) solo si
- * hay zonas que elegir. El mínimo de ubicación solo se comprueba mientras los
- * mínimos se exigen.
+ * asterisco de los campos `[data-profile-min]` (precio máximo) y de los
+ * grupos tipo, dormitorios y población (`[data-profile-mark]`); el de Zona
+ * (`[data-zone-mark]`) solo si hay zonas que elegir. Los mínimos de grupo
+ * (tipo, dormitorios y ubicación) solo se comprueban mientras se exigen.
+ *
+ * Dormitorios (PLAN_PERFIL_DORMITORIOS_TERRAZA.md): grupo `[data-bedrooms-min]`
+ * con `min_bedrooms` y `max_bedrooms`; basta uno de los dos. Con los dos vacíos
+ * se cancela el envío y se muestra el aviso `data-bedrooms-error`.
  */
 (function () {
     'use strict';
@@ -270,7 +273,7 @@
     // Campos que cuentan como "datos del perfil" (mismo criterio que
     // _profile_values_present en routes/alerts.py: ni país ni operación)
     var VALUE_NAMES = ['min_price', 'max_price', 'min_bedrooms', 'max_bedrooms', 'min_bathrooms',
-        'elevator', 'garage', 'province'];
+        'elevator', 'garage', 'terrace', 'province'];
 
     function requiredOperations(root) {
         var raw = root.getAttribute('data-required-operations');
@@ -340,6 +343,9 @@
             Array.prototype.slice.call(root.querySelectorAll('[data-types-min]')).forEach(function (group) {
                 showTypesError(group, false);
             });
+            Array.prototype.slice.call(root.querySelectorAll('[data-bedrooms-min]')).forEach(function (group) {
+                showGroupError(group, 'data-bedrooms-error', false);
+            });
         }
     }
 
@@ -351,10 +357,15 @@
         return group.querySelector('input[name="property_types"]:checked') === null;
     }
 
-    function showTypesError(group, on) {
-        var id = group.getAttribute('data-types-error');
+    // Aviso de un grupo (`attr`: atributo con el id del aviso)
+    function showGroupError(group, attr, on) {
+        var id = group.getAttribute(attr);
         var error = id ? document.getElementById(id) : null;
         if (error) error.classList.toggle('hidden', !on);
+    }
+
+    function showTypesError(group, on) {
+        showGroupError(group, 'data-types-error', on);
     }
 
     document.addEventListener('submit', function (e) {
@@ -379,6 +390,41 @@
         var target = e.target;
         var group = target && target.closest ? target.closest('[data-types-min]') : null;
         if (group && !typesMissing(group)) showTypesError(group, false);
+    });
+
+    // ------------------------------------------------- mínimo de dormitorios
+    // (PLAN_PERFIL_DORMITORIOS_TERRAZA.md) Al menos el mínimo o el máximo:
+    // ninguno de los dos inputs lleva `required`, lo exige el grupo.
+
+    function bedroomsMissing(group) {
+        return ['min_bedrooms', 'max_bedrooms'].every(function (name) {
+            var input = group.querySelector('input[name="' + name + '"]');
+            return !input || !String(input.value || '').trim();
+        });
+    }
+
+    document.addEventListener('submit', function (e) {
+        var form = e.target;
+        if (!form.querySelectorAll || e.defaultPrevented) return;
+        var groups = form.querySelectorAll('[data-bedrooms-min]');
+        for (var i = 0; i < groups.length; i++) {
+            var group = groups[i];
+            if (group.disabled || group.closest('fieldset[disabled]')) continue;
+            if (!minimumsEnforced(group.closest('[data-search-profile]'))) continue;
+            var missing = bedroomsMissing(group);
+            showGroupError(group, 'data-bedrooms-error', missing);
+            if (!missing) continue;
+            e.preventDefault();
+            var first = group.querySelector('input[name="min_bedrooms"]');
+            if (first) first.focus();
+            return;
+        }
+    }, true);
+
+    document.addEventListener('input', function (e) {
+        var target = e.target;
+        var group = target && target.closest ? target.closest('[data-bedrooms-min]') : null;
+        if (group && !bedroomsMissing(group)) showGroupError(group, 'data-bedrooms-error', false);
     });
 
     function syncAll() {
@@ -466,13 +512,15 @@
         if (!problem) showError(block, null);
     });
     // --------------------------------------------- situación económica
-    // (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §B). Bloque `[data-finance]` del macro:
-    //   - contrato del otro comprador (`[data-fin-co-contract]`): visible si
-    //     hay nombre del otro comprador (`[data-fin-co-name]`) o si ya tiene valor;
+    // (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §B y PLAN_SITUACION_ECONOMICA_NOMINA_EDAD.md).
+    // Bloque `[data-finance]` del macro:
+    //   - datos del otro comprador (`[data-fin-co-fields]`: contrato, nómina,
+    //     pagas y edad): visibles si hay nombre del otro comprador
+    //     (`[data-fin-co-name]`) o si alguno de sus controles ya tiene valor;
     //   - detalle de préstamos (`[data-fin-loans-detail]`): visible con «Sí
     //     tiene» (`select[data-fin-loans]` = "yes") o si ya tiene texto.
-    // Ocultar no borra: el servidor descarta el contrato sin nombre y el
-    // detalle con «No tiene» (buyer_finance_service.values_from_form).
+    // Ocultar no borra: el servidor descarta los datos del otro comprador sin
+    // nombre y el detalle con «No tiene» (buyer_finance_service.values_from_form).
 
     function hasText(el) {
         return !!el && String(el.value || '').trim() !== '';
@@ -480,10 +528,12 @@
 
     function syncFinance(block) {
         var name = block.querySelector('[data-fin-co-name]');
-        var coWrap = block.querySelector('[data-fin-co-contract]');
+        var coWrap = block.querySelector('[data-fin-co-fields]');
         if (coWrap) {
-            var coSelect = coWrap.querySelector('select');
-            coWrap.classList.toggle('hidden', !(hasText(name) || hasText(coSelect)));
+            var shown = hasText(name);
+            var controls = coWrap.querySelectorAll('input, select');
+            for (var i = 0; i < controls.length && !shown; i++) shown = hasText(controls[i]);
+            coWrap.classList.toggle('hidden', !shown);
         }
         var loans = block.querySelector('select[data-fin-loans]');
         var detailWrap = block.querySelector('[data-fin-loans-detail]');

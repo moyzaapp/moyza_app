@@ -165,6 +165,8 @@ def reasons_not_matching(criteria, prop) -> list:
         reasons.append(f"Ascensor: el perfil lo descarta y la propiedad tiene {prop.num_ascensores}")
     if criteria.garage is True and not buyer_matching._at_least(prop.num_garaje_aparcam, 1):
         reasons.append(f"Garaje: el perfil lo pide y la propiedad tiene {_num(prop.num_garaje_aparcam)} plazas")
+    if criteria.terrace is True and not buyer_matching._at_least(prop.num_terrazas, 1):
+        reasons.append(f"Terraza: el perfil la pide y la propiedad tiene {_num(prop.num_terrazas)} terrazas")
     return reasons
 
 

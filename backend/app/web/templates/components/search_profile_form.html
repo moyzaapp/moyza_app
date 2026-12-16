@@ -34,8 +34,9 @@
     precargado con ella y avisa de que cambiarla cambia la de la alerta. Sin
     ella (ficha del comprador), precargado con la del perfil.
   - required: marca los mínimos del perfil (PLAN_PERFIL_OBLIGATORIO.md, decisión 4,
-    con los de PLAN_PERFIL_ZONAS.md): tipo de inmueble, precio máximo y
-    dormitorios máximos con `required`, y "al menos una población; si alguna marcada tiene zonas,
+    con los de PLAN_PERFIL_ZONAS.md): tipo de inmueble y precio máximo con
+    `required`, dormitorios "mín. o máx., al menos uno" con `data-bedrooms-min`
+    (PLAN_PERFIL_DORMITORIOS_TERRAZA.md, aviso `data-bedrooms-error`), y "al menos una población; si alguna marcada tiene zonas,
     alguna zona o Todas" con `data-places-required` (lo valida
     /static/js/search-profile.js al enviar, con los avisos `data-places-error`
     de población y `data-zones-error` de zona; el servidor lo valida igualmente
@@ -211,16 +212,26 @@
             {% endif %}
         </div>
 
-        <div class="grid grid-cols-2 gap-3">
-            {{ ui.field("min_bedrooms", "Dormitorios mín.", type="number",
-                        value=(c.min_bedrooms if c and c.min_bedrooms is not none else ""),
-                        placeholder="–", attrs='min="0" max="20" inputmode="numeric"', id=prefix ~ "MinBedrooms") }}
-            {# Mínimo del perfil (PLAN_PERFIL_ZONAS.md, fase B); "Dormitorios mín." sigue opcional #}
-            {{ ui.field("max_bedrooms", "Dormitorios máx.", type="number", required=required,
-                        value=(c.max_bedrooms if c and c.max_bedrooms is not none else ""),
-                        placeholder="–", attrs=('min="0" max="20" inputmode="numeric"' ~ (' data-profile-min' if validated else '')),
-                        id=prefix ~ "MaxBedrooms") }}
-        </div>
+        {# Dormitorios (PLAN_PERFIL_DORMITORIOS_TERRAZA.md): mínimo del perfil = al menos uno de
+           los dos (los dos = rango; iguales = exacto). Ninguno lleva `required`: el grupo
+           `data-bedrooms-min` lo valida search-profile.js y el servidor (missing_profile_fields) #}
+        <fieldset id="{{ prefix }}Bedrooms"{% if validated %} data-bedrooms-min data-bedrooms-error="{{ prefix }}BedroomsError" aria-describedby="{{ prefix }}BedroomsHelp"{% endif %}>
+            <legend class="block text-sm font-medium text-gray-700 mb-1">
+                Dormitorios{% if validated %} <span class="text-red-500{% if not required %} hidden{% endif %}" aria-hidden="true" data-profile-mark>*</span>{% endif %}
+            </legend>
+            <div class="grid grid-cols-2 gap-3">
+                {{ ui.field("min_bedrooms", "Mín.", type="number",
+                            value=(c.min_bedrooms if c and c.min_bedrooms is not none else ""),
+                            placeholder="–", attrs='min="0" max="20" inputmode="numeric"', id=prefix ~ "MinBedrooms") }}
+                {{ ui.field("max_bedrooms", "Máx.", type="number",
+                            value=(c.max_bedrooms if c and c.max_bedrooms is not none else ""),
+                            placeholder="–", attrs='min="0" max="20" inputmode="numeric"', id=prefix ~ "MaxBedrooms") }}
+            </div>
+            {% if validated %}
+            <p id="{{ prefix }}BedroomsHelp" class="text-xs text-gray-500 mt-1">Al menos uno: mín. (desde) o máx. (hasta)</p>
+            <p id="{{ prefix }}BedroomsError" class="hidden text-xs text-red-600 mt-1" role="alert">Indica al menos el mínimo o el máximo de dormitorios</p>
+            {% endif %}
+        </fieldset>
 
         <div class="grid grid-cols-2 gap-3">
             {{ ui.field("min_bathrooms", "Baños mín.", type="number",
@@ -232,10 +243,16 @@
                          id=prefix ~ "Elevator") }}
         </div>
 
-        {# Garaje: opcional, Indiferente por defecto; solo "Con garaje" filtra (plazas >= 1) #}
-        {{ ui.select("garage", "Garaje", GaragePreference.choices(),
-                     value=(GaragePreference.YES if c and c.garage else GaragePreference.ANY), empty=none,
-                     id=prefix ~ "Garage") }}
+        {# Garaje y terraza (PLAN_PERFIL_DORMITORIOS_TERRAZA.md): opcionales, Indiferente por
+           defecto; solo "Con garaje" / "Con terraza" filtran (plazas / terrazas >= 1) #}
+        <div class="grid grid-cols-2 gap-3">
+            {{ ui.select("garage", "Garaje", GaragePreference.choices(),
+                         value=(GaragePreference.YES if c and c.garage else GaragePreference.ANY), empty=none,
+                         id=prefix ~ "Garage") }}
+            {{ ui.select("terrace", "Terraza", TerracePreference.choices(),
+                         value=(TerracePreference.YES if c and c.terrace else TerracePreference.ANY), empty=none,
+                         id=prefix ~ "Terrace") }}
+        </div>
 
         <div class="grid grid-cols-2 gap-3 sm:col-span-2">
             {{ ui.field("min_price", "Precio mín. (€)", type="number",
@@ -257,15 +274,18 @@
 </div>
 {%- endmacro %}
 
-{# Situación económica del comprador (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §B): bloque plegado,
-   abierto si ya hay datos. Campos `fin_*` (no chocan con los del perfil) que se guardan
-   en el mismo POST con buyer_finance_service.store_from_form; `fin_form` dice al
-   servidor que el bloque viene en el formulario. No entra en el cruce ni en los mínimos.
-   /static/js/search-profile.js muestra el contrato del otro comprador solo con nombre y
-   el detalle de préstamos solo con «Sí tiene» (y siempre si ya tienen valor). #}
+{# Situación económica del comprador (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §B y
+   PLAN_SITUACION_ECONOMICA_NOMINA_EDAD.md): bloque plegado, abierto si ya hay datos. Campos
+   `fin_*` (no chocan con los del perfil) que se guardan en el mismo POST con
+   buyer_finance_service.store_from_form; `fin_form` dice al servidor que el bloque viene en
+   el formulario. No entra en el cruce ni en los mínimos. Orden: comprador (contrato, nómina,
+   pagas, edad), ahorro, al contado, financiación, otro comprador y sus datos, préstamos, notas.
+   /static/js/search-profile.js muestra los datos del otro comprador (`[data-fin-co-fields]`)
+   solo con nombre y el detalle de préstamos solo con «Sí tiene» (y siempre si ya tienen valor). #}
 {% macro _finance(f, prefix) -%}
 {% set filled = (f | finance_summary) | length %}
-{% set co_contract_shown = f and (f.co_buyer_name or f.co_buyer_contract) %}
+{% set co_fields_shown = f and (f.co_buyer_name or f.co_buyer_contract or f.co_buyer_salary is not none
+                                or f.co_buyer_payments or f.co_buyer_age) %}
 {% set loans_detail_shown = f and (f.has_loans or f.loans_detail) %}
 {% set amount_attrs = 'min="0" step="1" inputmode="numeric"' %}
 <details class="group rounded-xl border border-gray-200" data-finance {% if filled %}open{% endif %}>
@@ -281,17 +301,28 @@
         <input type="hidden" name="fin_form" value="1">
         <p class="sm:col-span-2 text-xs text-gray-500">Datos del comprador para preparar la operación. No cambian las propiedades sugeridas.</p>
 
+        {{ ui.select("fin_contract", "Contrato", ContractType.choices(), value=(f.contract if f else none),
+                     empty="Sin indicar", id=prefix ~ "FinContract") }}
+        {{ ui.field("fin_salary", "Nómina (€/mes)", type="number",
+                    value=((f.salary | int) if f and f.salary is not none else ""),
+                    placeholder="–", attrs=amount_attrs, id=prefix ~ "FinSalary") }}
+        {{ ui.select("fin_payments", "Nº de pagas", PaymentsCount.choices(), value=(f.payments if f else none),
+                     empty=none, id=prefix ~ "FinPayments") }}
+        {{ ui.select("fin_age", "Edad", age_choices, value=(f.age if f else none),
+                     empty="Sin indicar", id=prefix ~ "FinAge") }}
+
         {{ ui.field("fin_savings", "Ahorro disponible (€)", type="number",
                     value=((f.savings | int) if f and f.savings is not none else ""),
                     placeholder="–", attrs=amount_attrs, id=prefix ~ "FinSavings") }}
-        {{ ui.field("fin_cash_amount", "Al contado (€)", type="number",
-                    value=((f.cash_amount | int) if f and f.cash_amount is not none else ""),
-                    placeholder="–", attrs=amount_attrs, help="Lo que puede pagar sin hipoteca", id=prefix ~ "FinCash") }}
-
-        {{ ui.select("fin_contract", "Contrato", ContractType.choices(), value=(f.contract if f else none),
-                     empty="Sin indicar", id=prefix ~ "FinContract") }}
-        {{ ui.select("fin_financing", "Financiación", FinancingStatus.choices(), value=(f.financing if f else none),
-                     empty="Sin indicar", id=prefix ~ "FinFinancing") }}
+        {{ ui.select("fin_pays_cash", "Al contado", CashPreference.choices(),
+                     value=(((CashPreference.YES if f.pays_cash else CashPreference.NO) if f and f.pays_cash is not none else CashPreference.ANY)),
+                     empty=none, help="Puede pagar sin hipoteca", id=prefix ~ "FinCash") }}
+        <div class="sm:col-span-2">
+            <div class="sm:w-1/2 sm:pr-2">
+                {{ ui.select("fin_financing", "Financiación", FinancingStatus.choices(), value=(f.financing if f else none),
+                             empty="Sin indicar", id=prefix ~ "FinFinancing") }}
+            </div>
+        </div>
 
         {{ ui.field("fin_co_buyer_name", "Otro comprador", value=(f.co_buyer_name or "" if f else ""),
                     placeholder="Nombre y apellidos", attrs='autocomplete="off" maxlength="120" data-fin-co-name',
@@ -300,12 +331,18 @@
                     placeholder="Ej: 600 112 233", attrs='autocomplete="off" inputmode="tel" maxlength="30"',
                     id=prefix ~ "FinCoPhone") }}
 
-        {# Fila propia (ancho de una columna en escritorio): al aparecer empuja lo de
-           abajo hacia abajo, no a «Préstamos» hacia la derecha (ajuste 2026-12-10) #}
-        <div data-fin-co-contract class="sm:col-span-2{% if not co_contract_shown %} hidden{% endif %}">
-            <div class="sm:w-1/2 sm:pr-2">
+        {# Datos del otro comprador: fila propia que aparece con el nombre y empuja lo de abajo #}
+        <div data-fin-co-fields class="sm:col-span-2{% if not co_fields_shown %} hidden{% endif %}">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
                 {{ ui.select("fin_co_buyer_contract", "Contrato del otro comprador", ContractType.choices(),
                              value=(f.co_buyer_contract if f else none), empty="Sin indicar", id=prefix ~ "FinCoContract") }}
+                {{ ui.field("fin_co_buyer_salary", "Nómina del otro comprador (€/mes)", type="number",
+                            value=((f.co_buyer_salary | int) if f and f.co_buyer_salary is not none else ""),
+                            placeholder="–", attrs=amount_attrs, id=prefix ~ "FinCoSalary") }}
+                {{ ui.select("fin_co_buyer_payments", "Nº de pagas del otro comprador", PaymentsCount.choices(),
+                             value=(f.co_buyer_payments if f else none), empty=none, id=prefix ~ "FinCoPayments") }}
+                {{ ui.select("fin_co_buyer_age", "Edad del otro comprador", age_choices,
+                             value=(f.co_buyer_age if f else none), empty="Sin indicar", id=prefix ~ "FinCoAge") }}
             </div>
         </div>
         <div class="sm:col-span-2">
@@ -323,7 +360,7 @@
 
         <div class="sm:col-span-2">
             {{ ui.field("fin_notes", "Notas", type="textarea", value=(f.notes or "" if f else ""),
-                        placeholder="Otros datos económicos: nómina, aval, ayudas…", id=prefix ~ "FinNotes") }}
+                        placeholder="Otros datos económicos: aval, ayudas…", id=prefix ~ "FinNotes") }}
         </div>
     </div>
 </details>

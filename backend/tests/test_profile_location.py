@@ -370,7 +370,7 @@ def test_paso_perfil_solo_pais_falta_poblacion(env):
                              form={"country": "España", "property_type": "Piso", "max_price": "200000"})
     assert response.headers["location"] == f"/alerts/{alert.id}{PROFILE_STEP}"
     assert _flash(response) == {"category": "error",
-                                "message": "Faltan datos del perfil: dormitorios máximos, población"}
+                                "message": "Faltan datos del perfil: dormitorios, población"}
     assert _criteria(env) is None and _reload(env, alert).follow_ups == []
 
 
@@ -488,7 +488,7 @@ def test_propuesta_avisa_si_la_propiedad_es_de_otra_operacion(env):
 def _save_buyer_profile(env, user, form):
     from app.web.routes.alerts import save_search_criteria
     fields = {k: form.get(k) for k in ("agent_id", "property_type", "business_type", "min_price", "max_price",
-                                       "min_bedrooms", "max_bedrooms", "min_bathrooms", "elevator", "garage", "notes")}
+                                       "min_bedrooms", "max_bedrooms", "min_bathrooms", "elevator", "garage", "terrace", "notes")}
     request = _request(env, user, f"/buyers/{env.buyer.id}/search-criteria", "POST", form=form)
     return asyncio.run(save_search_criteria(env.buyer.id, request, db=env.db, **fields))
 
@@ -497,12 +497,22 @@ def test_ficha_del_comprador_sin_minimos_no_guarda(env):
     response = _save_buyer_profile(env, env.admin, {"business_type": "Venta", "country": "España"})
     assert response.headers["location"] == f"/buyers/{env.buyer.id}?tab=criteria"
     assert _flash(response) == {"category": "error",
-                                "message": "Faltan datos del perfil: tipo de inmueble, precio máximo, dormitorios máximos, población"}
+                                "message": "Faltan datos del perfil: tipo de inmueble, precio máximo, dormitorios, población"}
     assert _criteria(env) is None
 
     # La operación se sigue validando antes que nada
     response = _save_buyer_profile(env, env.admin, {"business_type": "", "property_type": "Piso"})
     assert "Venta o Alquiler" in _flash(response)["message"]
+
+
+def test_ficha_del_comprador_rechaza_minimo_de_dormitorios_mayor(env):
+    """PLAN_PERFIL_DORMITORIOS_TERRAZA.md §3.1: también en Alquiler, donde los mínimos no se exigen."""
+    for business_type in ("Venta", "Alquiler"):
+        form = dict(CONTACT_PROFILE, business_type=business_type, min_bedrooms="3", max_bedrooms="1")
+        response = _save_buyer_profile(env, env.admin, form)
+        assert response.headers["location"] == f"/buyers/{env.buyer.id}?tab=criteria"
+        assert _flash(response) == {"category": "error", "message": buyer_matching.BEDROOMS_RANGE_ERROR}
+    assert _criteria(env) is None
 
 
 def test_ficha_del_comprador_con_minimos_sin_seguimientos(env):
@@ -539,8 +549,9 @@ def test_ficha_del_comprador_render_con_minimos(env):
 
     alert = _property_alert(env, "ana", "ana")
     page = html()
-    for text in ("Datos mínimos: tipo, precio máximo, dormitorios máximos, población y zona (si la población tiene zonas)",
-                 'id="bcMaxBedrooms" name="max_bedrooms" value="3" placeholder="–" required',
+    for text in ("Datos mínimos: tipo, precio máximo, dormitorios, población y zona (si la población tiene zonas)",
+                 'id="bcMaxBedrooms" name="max_bedrooms" value="3" placeholder="–"  min="0"',
+                 'id="bcBedrooms" data-bedrooms-min data-bedrooms-error="bcBedroomsError"',
                  'id="geoData-bc"', 'id="bcCountry"', 'id="bcProvince"', "data-places-required",
                  'id="bcPropertyType" data-profile-types data-types-min data-types-error="bcTypesError" data-types-required', "/static/js/search-profile.js",
                  '<option value="Jaén" selected>Jaén</option>', "Provincia: Jaén",

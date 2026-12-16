@@ -1,13 +1,14 @@
 from datetime import datetime
 
-from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, Numeric, String, Text
+from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, Numeric, SmallInteger, String, Text
 from sqlalchemy.orm import relationship
 
 from app.db.base import Base
 
 
 class BuyerFinance(Base):
-    """Situación económica del comprador (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §B).
+    """Situación económica del comprador (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §B;
+    nómina, pagas, edad y «Al contado» Sí/No: PLAN_SITUACION_ECONOMICA_NOMINA_EDAD.md).
 
     Una fila por comprador (1:1, `Buyer.finance`), todos los campos opcionales.
     Son datos de la persona, no de la búsqueda: NO entran en el cruce de
@@ -27,7 +28,7 @@ class BuyerFinance(Base):
         unique=True,  # una situación económica por comprador
     )
 
-    # Otro comprador (pareja, familiar…): solo nombre y teléfono, no es un Buyer
+    # Otro comprador (pareja, familiar…): nombre y teléfono, no es un Buyer
     co_buyer_name = Column(String, nullable=True)
     co_buyer_phone = Column(String, nullable=True)
 
@@ -38,6 +39,16 @@ class BuyerFinance(Base):
     contract = Column(String, nullable=True)
     co_buyer_contract = Column(String, nullable=True)
 
+    # Nómina (€/mes), nº de pagas (12 o 14) y edad (18..70) del comprador
+    salary = Column(Numeric, nullable=True)
+    payments = Column(SmallInteger, nullable=True)
+    age = Column(SmallInteger, nullable=True)
+
+    # Lo mismo del otro comprador: solo se guarda si tiene nombre
+    co_buyer_salary = Column(Numeric, nullable=True)
+    co_buyer_payments = Column(SmallInteger, nullable=True)
+    co_buyer_age = Column(SmallInteger, nullable=True)
+
     # Financiación: `FinancingStatus`
     financing = Column(String, nullable=True)
 
@@ -45,8 +56,8 @@ class BuyerFinance(Base):
     has_loans = Column(Boolean, nullable=True)
     loans_detail = Column(Text, nullable=True)
 
-    # Al contado (€): lo que puede pagar sin hipoteca
-    cash_amount = Column(Numeric, nullable=True)
+    # Al contado (puede pagar sin hipoteca): NULL = sin indicar, False = no, True = sí
+    pays_cash = Column(Boolean, nullable=True)
 
     notes = Column(Text, nullable=True)
 

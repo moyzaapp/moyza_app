@@ -7,10 +7,12 @@ PLAN_PERFIL_OBLIGATORIO.md también las creadas con referencia):
 - `profile_is_complete` / `missing_profile_fields`: ÚNICA definición de
   "perfil completo". La usan las rutas (bloqueo de etapas, Contactado,
   Propuesta, asociar propiedad, ficha del comprador), las plantillas y los
-  tests. Hay dos reglas según la fecha del perfil (PLAN_PERFIL_ZONAS.md §4-4,
+  tests (`bedrooms_range_error`: mín. de dormitorios mayor que el máx., lo
+  comprueban las rutas al guardar). Hay dos reglas según la fecha del perfil (PLAN_PERFIL_ZONAS.md §4-4,
   "solo perfiles nuevos"; corte `settings.PROFILE_MINIMUMS_SINCE`, 00:00 de
   Madrid, por defecto 2026-10-29):
-  · Regla nueva: tipo de inmueble + precio máximo + dormitorios máximos +
+  · Regla nueva: tipo de inmueble + precio máximo + dormitorios (mín. o
+    máx., al menos uno; PLAN_PERFIL_DORMITORIOS_TERRAZA.md) +
     al menos una población concreta + zona (alguna zona o "Todas" marcada a propósito) si alguna
     población marcada tiene zonas registradas. Se aplica a los perfiles
     creados en el corte o después, a `criteria` None (perfil por crear) y a
@@ -58,6 +60,10 @@ PLAN_PERFIL_OBLIGATORIO.md también las creadas con referencia):
   (`num_garaje_aparcam >= 1`; una propiedad sin el dato o con 0 cuenta como
   sin garaje, igual que el ascensor). Select opcional de dos opciones
   (`GaragePreference`: "" / "yes"; `parse_garage`, `garage_value`).
+- Terraza (PLAN_PERFIL_DORMITORIOS_TERRAZA.md): `terrace` NULL = indiferente,
+  True = con terraza (`num_terrazas >= 1`; sin dato o 0 = sin terraza, como el
+  garaje). Select opcional de dos opciones (`TerracePreference`: "" / "yes";
+  `parse_terrace`, `terrace_value`).
 - `criteria_summary`: resumen corto para listados, notas y cabeceras
   ("Piso · Jaén · 2-3 dorm · ≤ 150.000 €").
 """
@@ -70,7 +76,7 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 from app.core import business_calendar as bc
 from app.core import geo
 from app.core.config import settings
-from app.core.constants import BusinessType, ElevatorPreference, GaragePreference, PropertyStatus
+from app.core.constants import BusinessType, ElevatorPreference, GaragePreference, PropertyStatus, TerracePreference
 from app.models.buyer_search_criteria import BuyerSearchCriteria
 from app.models.company import Company
 from app.models.property import Property
@@ -89,7 +95,7 @@ SUMMARY_MAX_PLACES = 2
 # Nombres de los mínimos tal como se leen en los mensajes ("Falta: …").
 # Regla nueva (PLAN_PERFIL_ZONAS.md): la zona solo se pide si alguna población
 # marcada tiene zonas (ZONE_LABEL, va la última).
-PROFILE_MINIMUM_LABELS = ("tipo de inmueble", "precio máximo", "dormitorios máximos", "población")
+PROFILE_MINIMUM_LABELS = ("tipo de inmueble", "precio máximo", "dormitorios", "población")
 ZONE_LABEL = "zona"
 # Regla antigua (perfiles anteriores a `settings.PROFILE_MINIMUMS_SINCE`)
 LEGACY_PROFILE_MINIMUM_LABELS = ("tipo de inmueble", "precio máximo", "ubicación")
@@ -150,16 +156,16 @@ def missing_profile_fields(criteria: Optional[BuyerSearchCriteria], geo_tree: Op
 
     Regla según `uses_new_minimums` (ver el docstring del módulo):
     - Nueva: tipo de inmueble + precio máximo (mayor que 0) + dormitorios
-      máximos (0 vale: estudio) + al menos una población concreta + zona si
-      procede. La zona solo se comprueba con
+      mín. o máx. (al menos uno, PLAN_PERFIL_DORMITORIOS_TERRAZA.md; 0 vale:
+      estudio) + al menos una población concreta + zona si procede. La zona solo se comprueba con
       `geo_tree` (árbol de `geo_options`; al validar el formulario): falta si
       alguna población marcada tiene zonas y no hay ninguna zona concreta ni
       `zones_all` ("Todas" marcada a propósito). Sin `geo_tree` (perfil ya
       guardado), una lista de zonas vacía se lee como "Todas".
     - Antigua (perfiles guardados antes del corte): tipo + precio máximo +
       ubicación (`has_location`).
-    Dormitorios mín., baños, precio mínimo e imprescindibles son opcionales
-    (dormitorios máx. solo cuenta en la regla nueva, PLAN_PERFIL_ZONAS.md fase B).
+    Baños, precio mínimo e imprescindibles son opcionales (los dormitorios
+    solo cuentan en la regla nueva, PLAN_PERFIL_ZONAS.md fase B).
     Sin perfil, faltan todos los de la regla nueva (la zona no: depende de la
     población).
     """
@@ -176,7 +182,7 @@ def missing_profile_fields(criteria: Optional[BuyerSearchCriteria], geo_tree: Op
             missing.append(LEGACY_PROFILE_MINIMUM_LABELS[2])
         return missing
     bedrooms_label, city_label = PROFILE_MINIMUM_LABELS[2:]
-    if criteria.max_bedrooms is None:
+    if criteria.min_bedrooms is None and criteria.max_bedrooms is None:
         missing.append(bedrooms_label)
     if not any(city for city in (criteria.cities or [])):
         missing.append(city_label)
@@ -194,6 +200,21 @@ def profile_is_complete(criteria: Optional[BuyerSearchCriteria]) -> bool:
 def missing_profile_text(missing: Iterable[str]) -> str:
     """'tipo de inmueble, precio máximo' para los mensajes ("Falta: …")."""
     return ", ".join(missing)
+
+
+BEDROOMS_RANGE_ERROR = "El mínimo de dormitorios no puede ser mayor que el máximo"
+
+
+def bedrooms_range_error(min_bedrooms, max_bedrooms) -> Optional[str]:
+    """Error si llegan los dos dormitorios y el mínimo supera al máximo (PLAN_PERFIL_DORMITORIOS_TERRAZA.md §3.1).
+
+    Recibe los valores crudos del formulario (mismo parseo que `apply_profile`).
+    Iguales = número exacto, válido. El precio no se valida así (decisión del plan).
+    """
+    low, high = to_int(min_bedrooms), to_int(max_bedrooms)
+    if low is not None and high is not None and low > high:
+        return BEDROOMS_RANGE_ERROR
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -341,6 +362,9 @@ def _matching_filters(query, criteria: BuyerSearchCriteria, company_id: Optional
     # Garaje: indiferente (NULL) no filtra; sin dato de plazas = sin garaje
     if criteria.garage is True:
         query = query.filter(Property.num_garaje_aparcam >= 1)
+    # Terraza: igual que el garaje; sin dato de terrazas = sin terraza
+    if criteria.terrace is True:
+        query = query.filter(Property.num_terrazas >= 1)
     return query
 
 
@@ -396,7 +420,7 @@ def criteria_matches_property(criteria: BuyerSearchCriteria, prop) -> bool:
     España, provincia por el prefijo del CP recortado, poblaciones y zonas por
     igualdad exacta, lista vacía = todas), tipos (`profile_types`, también el
     `property_type` antiguo), operación, precio, dormitorios, baños, ascensor
-    (NULL = sin) y garaje (sin dato = sin garaje).
+    (NULL = sin), garaje (sin dato = sin garaje) y terraza (sin dato = sin terraza).
     """
     if criteria is None or prop is None:
         return False
@@ -433,6 +457,8 @@ def criteria_matches_property(criteria: BuyerSearchCriteria, prop) -> bool:
     if criteria.elevator is False and not (prop.num_ascensores is None or prop.num_ascensores == 0):
         return False
     if criteria.garage is True and not _at_least(prop.num_garaje_aparcam, 1):
+        return False
+    if criteria.terrace is True and not _at_least(prop.num_terrazas, 1):
         return False
     return True
 
@@ -710,6 +736,18 @@ def garage_value(criteria: Optional[BuyerSearchCriteria]) -> str:
     return GaragePreference.YES
 
 
+def parse_terrace(value) -> Optional[bool]:
+    """'yes' -> True; vacío o cualquier otro valor -> None (indiferente)."""
+    return True if str(value or "").strip().lower() == TerracePreference.YES else None
+
+
+def terrace_value(criteria: Optional[BuyerSearchCriteria]) -> str:
+    """Valor del select para un perfil guardado: 'yes' o '' (indiferente)."""
+    if criteria is None or not criteria.terrace:
+        return TerracePreference.ANY
+    return TerracePreference.YES
+
+
 def apply_profile(
     criteria: BuyerSearchCriteria,
     *,
@@ -727,6 +765,7 @@ def apply_profile(
     min_bathrooms=None,
     elevator=None,
     garage=None,
+    terrace=None,
     notes=None,
     agent_id=None,
     now: Optional[datetime] = None,
@@ -738,6 +777,7 @@ def apply_profile(
     `app/core/geo.py` y el país es España (si no hay país, queda España).
     Ascensor: `parse_elevator` ('yes' / 'no' / vacío = indiferente).
     Garaje: `parse_garage` ('yes' / vacío = indiferente).
+    Terraza: `parse_terrace` ('yes' / vacío = indiferente).
     Tipo de inmueble: `property_types` (lista de las casillas marcadas); si no
     llega, vale el `property_type` único de antes. Se guardan la lista y su
     texto ("Piso, Casa") en `property_type`.
@@ -769,6 +809,7 @@ def apply_profile(
     criteria.min_bathrooms = to_int(min_bathrooms)
     criteria.elevator = parse_elevator(elevator)
     criteria.garage = parse_garage(garage)
+    criteria.terrace = parse_terrace(terrace)
     criteria.notes = (notes or "").strip() or None
     criteria.updated_at = now or datetime.utcnow()
     return criteria
@@ -850,6 +891,8 @@ def criteria_parts(criteria: Optional[BuyerSearchCriteria]) -> list:
         parts.append("con ascensor" if criteria.elevator else "sin ascensor")
     if criteria.garage:
         parts.append("con garaje")
+    if criteria.terrace:
+        parts.append("con terraza")
     price = _price_range(criteria.min_price, criteria.max_price)
     if price:
         parts.append(price)

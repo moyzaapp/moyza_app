@@ -50,9 +50,12 @@ BUYER_HEADERS = [
     "Fecha de alta", "Nombre", "Teléfono", "Email", "Agentes", "Tipo de negocio",
     "Tipo de inmueble", "Provincia", "Zonas/ciudades", "Presupuesto mín.", "Presupuesto máx.",
     "Notas",
-    # Situación económica (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §B), al final
-    "Otro comprador", "Tel. otro comprador", "Ahorro", "Contrato", "Contrato otro comprador",
-    "Financiación", "Préstamos", "Detalle préstamos", "Al contado", "Notas económicas",
+    # Situación económica (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §B y
+    # PLAN_SITUACION_ECONOMICA_NOMINA_EDAD.md), al final
+    "Contrato", "Nómina", "Pagas", "Edad",
+    "Otro comprador", "Tel. otro comprador", "Contrato otro comprador",
+    "Nómina otro comprador", "Pagas otro comprador", "Edad otro comprador",
+    "Ahorro", "Al contado", "Financiación", "Préstamos", "Detalle préstamos", "Notas económicas",
 ]
 AGENT_NAME = f"{TAG} AGENTE"
 AGENT2_NAME = f"{TAG} AGENTE DOS"

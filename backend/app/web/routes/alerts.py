@@ -570,9 +570,10 @@ def _can_hold_profile(alert: PropertyAlert) -> bool:
 # País, provincia y operación (PLAN_PERFIL_UBICACION.md) se leen del formulario.
 # `elevator` (PLAN_PERFIL_ZONAS.md, fase C): "yes" / "no" / vacío (indiferente);
 # con valor cuenta como dato del perfil (`_profile_values_present`).
-# `garage`: "yes" / vacío (indiferente), mismo trato que el ascensor.
+# `garage` y `terrace` (PLAN_PERFIL_DORMITORIOS_TERRAZA.md): "yes" / vacío
+# (indiferente), mismo trato que el ascensor.
 PROFILE_TEXT_FIELDS = ("property_type", "min_price", "max_price", "min_bedrooms", "max_bedrooms", "min_bathrooms",
-                       "elevator", "garage")
+                       "elevator", "garage", "terrace")
 PROFILE_LOCATION_FIELDS = ("country", "province")
 
 
@@ -636,6 +637,7 @@ def _profile_kwargs(alert: PropertyAlert, values: dict, criteria: Optional[Buyer
         min_bathrooms=values["min_bathrooms"],
         elevator=values["elevator"],
         garage=values["garage"],
+        terrace=values["terrace"],
         notes=values["notes"],
         agent_id=alert.agent_id,
     )
@@ -2406,6 +2408,7 @@ async def save_alert_search_profile(
     min_bathrooms: str = Form(None),
     elevator: str = Form(None),
     garage: str = Form(None),
+    terrace: str = Form(None),
     notes: str = Form(None),
     db: Session = Depends(get_db)
 ):
@@ -2417,8 +2420,9 @@ async def save_alert_search_profile(
 
     PLAN_PERFIL_OBLIGATORIO.md: el perfil debe traer los mínimos
     (`buyer_matching.missing_profile_fields`; desde PLAN_PERFIL_ZONAS.md tipo,
-    precio máximo, dormitorios máximos, población y zona si la población tiene
-    zonas); si no, no se guarda nada. Si el perfil del
+    precio máximo, dormitorios mín. o máx. (PLAN_PERFIL_DORMITORIOS_TERRAZA.md),
+    población y zona si la población tiene zonas; mín. de dormitorios no mayor
+    que el máx., `bedrooms_range_error`); si no, no se guarda nada. Si el perfil del
     comprador aún NO estaba completo, guardarlo registra un seguimiento
     CONTACTADO (perfil = contactado, avanza la etapa); si ya lo estaba, es una
     edición y registra PERFIL_GUARDADO (no mueve la etapa). En ambos casos el
@@ -2469,7 +2473,7 @@ async def save_alert_search_profile(
     values = _profile_values(
         form_data, property_type=property_type, min_price=min_price, max_price=max_price,
         min_bedrooms=min_bedrooms, max_bedrooms=max_bedrooms, min_bathrooms=min_bathrooms, elevator=elevator,
-        garage=garage, notes=notes,
+        garage=garage, terrace=terrace, notes=notes,
     )
 
     # Operación elegida en el perfil (si cambia, cambia la de la alerta). Se lee
@@ -2493,6 +2497,11 @@ async def save_alert_search_profile(
             response = RedirectResponse(url=_profile_step_url(alert_id), status_code=302)
             set_flash(response, "error",
                       f"Faltan datos del perfil: {buyer_matching.missing_profile_text(missing)}")
+            return response
+        range_error = buyer_matching.bedrooms_range_error(values["min_bedrooms"], values["max_bedrooms"])
+        if range_error:
+            response = RedirectResponse(url=_profile_step_url(alert_id), status_code=302)
+            set_flash(response, "error", range_error)
             return response
     elif not new_operation:
         # Perfil opcional sin ningún dato ni cambio de operación: del perfil no se
@@ -3512,12 +3521,14 @@ async def add_follow_up(
             set_flash(response, "error", operation_error)
             return response
 
+        range_error = None
         if not buyer_matching.profile_applies(new_operation or alert.business_type):
             # Pasa a Alquiler: solo cambia la operación (sin perfil)
             missing = []
         elif _profile_values_present(values):
             # Con datos: deben cumplir los mínimos (también si el perfil es opcional)
             missing = _missing_in_profile_form(db, alert, values)
+            range_error = buyer_matching.bedrooms_range_error(values["min_bedrooms"], values["max_bedrooms"])
             profile_values = values
         else:
             # Sin datos: vale si el perfil ya estaba completo (no se toca) o no
@@ -3532,6 +3543,10 @@ async def add_follow_up(
                 "Para registrar «Contactado» completa el perfil del comprador. Falta: "
                 + buyer_matching.missing_profile_text(missing),
             )
+            return response
+        if range_error:
+            response = RedirectResponse(url=_profile_step_url(alert_id), status_code=302)
+            set_flash(response, "error", range_error)
             return response
 
     try:
@@ -4286,6 +4301,7 @@ async def save_search_criteria(
     min_bathrooms: str = Form(None),
     elevator: str = Form(None),
     garage: str = Form(None),
+    terrace: str = Form(None),
     notes: str = Form(None),
     db: Session = Depends(get_db)
 ):
@@ -4298,8 +4314,8 @@ async def save_search_criteria(
 
     PLAN_PERFIL_UBICACION.md: mismos mínimos que el perfil de la alerta
     (`buyer_matching.missing_profile_fields`; desde PLAN_PERFIL_ZONAS.md tipo,
-    precio máximo, población y zona si la población tiene zonas), con país y
-    provincia de la cascada. Aquí no hay alerta: la operación se edita
+    precio máximo, dormitorios mín. o máx., población y zona si la población
+    tiene zonas), con país y provincia de la cascada. Aquí no hay alerta: la operación se edita
     como siempre y no se registra ningún seguimiento.
 
     PLAN_PERFIL_SOLO_VENTA.md: los mínimos solo se exigen si la operación
@@ -4357,6 +4373,7 @@ async def save_search_criteria(
         min_bathrooms=min_bathrooms,
         elevator=elevator,
         garage=garage,
+        terrace=terrace,
         notes=notes,
         agent_id=agent_id,
     )
@@ -4374,6 +4391,12 @@ async def save_search_criteria(
         response = RedirectResponse(url=f"/buyers/{buyer_id}?tab=criteria", status_code=302)
         set_flash(response, "error",
                   f"Faltan datos del perfil: {buyer_matching.missing_profile_text(missing)}")
+        return response
+    # Mín. de dormitorios mayor que el máx.: en cualquier operación (PLAN_PERFIL_DORMITORIOS_TERRAZA.md §3.1)
+    range_error = buyer_matching.bedrooms_range_error(min_bedrooms, max_bedrooms)
+    if range_error:
+        response = RedirectResponse(url=f"/buyers/{buyer_id}?tab=criteria", status_code=302)
+        set_flash(response, "error", range_error)
         return response
 
     try:

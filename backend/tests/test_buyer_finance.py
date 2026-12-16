@@ -1,5 +1,6 @@
 """
-Perfil económico del comprador (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §B).
+Perfil económico del comprador (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §B; nómina,
+pagas, edad y «Al contado» Sí/No: PLAN_SITUACION_ECONOMICA_NOMINA_EDAD.md).
 
 Rutas y servicios en proceso contra una SQLite en memoria con los modelos
 reales; mismo entorno y helpers que tests/test_alert_search.py (MOYZA y MOES,
@@ -12,10 +13,12 @@ admin, Ana y Bea, comprador Juan de Ana). Cada test parte de una base nueva.
   formulario sin el bloque (`fin_form`) no toca nada.
 - No entra en el cruce de propiedades.
 - El Excel de compradores lleva las columnas nuevas al final.
+- Migración z2a3b4c5d6e7: el importe al contado pasa a Sí/No + línea en notas.
 
     cd backend && python -m pytest tests/test_buyer_finance.py -q
 """
 import asyncio
+import importlib.util
 import inspect
 from datetime import date, datetime
 from decimal import Decimal
@@ -51,11 +54,17 @@ FINANCE_FORM = {
     "fin_savings": "30000",
     "fin_contract": "indefinido",
     "fin_co_buyer_contract": "temporal",
+    "fin_salary": "1800",
+    "fin_payments": "14",
+    "fin_age": "35",
+    "fin_co_buyer_salary": "1500",
+    "fin_co_buyer_payments": "12",
+    "fin_co_buyer_age": "33",
     "fin_financing": "en_estudio",
     "fin_has_loans": "yes",
     "fin_loans_detail": "Coche: 250 €/mes\nPersonal: 100 €/mes",
-    "fin_cash_amount": "120000",
-    "fin_notes": "Nómina de 2.000 €",
+    "fin_pays_cash": "yes",
+    "fin_notes": "Aval de los padres",
 }
 EMPTY_FINANCE_FORM = {name: "" for name in FINANCE_FORM} | {"fin_form": "1"}
 
@@ -82,10 +91,13 @@ def test_valores_del_formulario_limpios():
     values = fin.values_from_form(FINANCE_FORM)
     assert values["co_buyer_name"] == "Laura Pérez"
     assert values["co_buyer_phone"] == "34600112233"
-    assert values["savings"] == Decimal(30000) and values["cash_amount"] == Decimal(120000)
+    assert values["savings"] == Decimal(30000) and values["pays_cash"] is True
     assert (values["contract"], values["co_buyer_contract"], values["financing"]) == (
         "indefinido", "temporal", "en_estudio")
     assert values["has_loans"] is True and values["loans_detail"].startswith("Coche")
+    assert (values["salary"], values["payments"], values["age"]) == (Decimal(1800), 14, 35)
+    assert (values["co_buyer_salary"], values["co_buyer_payments"], values["co_buyer_age"]) == (
+        Decimal(1500), 12, 33)
 
 
 @pytest.mark.parametrize("form, expected", [
@@ -95,11 +107,20 @@ def test_valores_del_formulario_limpios():
     # «No tiene» vacía el detalle
     ({"fin_form": "1", "fin_has_loans": "no", "fin_loans_detail": "Coche"},
      {"has_loans": False, "loans_detail": None}),
-    # Contrato del otro comprador sin nombre: se descarta
-    ({"fin_form": "1", "fin_co_buyer_contract": "temporal", "fin_savings": "1000"},
-     {"co_buyer_contract": None, "savings": Decimal(1000)}),
+    # Datos del otro comprador sin nombre: se descartan (el teléfono se queda)
+    ({"fin_form": "1", "fin_co_buyer_contract": "temporal", "fin_co_buyer_salary": "1500",
+      "fin_co_buyer_payments": "14", "fin_co_buyer_age": "40", "fin_co_buyer_phone": "600112233",
+      "fin_savings": "1000"},
+     {"co_buyer_contract": None, "co_buyer_salary": None, "co_buyer_payments": None,
+      "co_buyer_age": None, "co_buyer_phone": "34600112233", "savings": Decimal(1000)}),
+    # Solo datos del otro comprador sin nombre: nada que guardar
+    ({"fin_form": "1", "fin_co_buyer_salary": "1500", "fin_co_buyer_age": "40"}, None),
     # Importe con decimales: entero
-    ({"fin_form": "1", "fin_cash_amount": "1500.6"}, {"cash_amount": Decimal(1501)}),
+    ({"fin_form": "1", "fin_salary": "1500.6"}, {"salary": Decimal(1501)}),
+    # Al contado: Sí / No / sin indicar
+    ({"fin_form": "1", "fin_pays_cash": "no"}, {"pays_cash": False}),
+    ({"fin_form": "1", "fin_pays_cash": "yes"}, {"pays_cash": True}),
+    ({"fin_form": "1", "fin_pays_cash": "", "fin_age": "30"}, {"pays_cash": None, "age": 30}),
 ])
 def test_valores_vacios_y_reglas(form, expected):
     values = fin.values_from_form(form)
@@ -110,24 +131,43 @@ def test_valores_vacios_y_reglas(form, expected):
             assert values[key] == value
 
 
+@pytest.mark.parametrize("field, raw, expected", [
+    ("salary", "2000", Decimal(2000)), ("salary", "0", Decimal(0)), ("salary", "-1", None),
+    ("salary", "1000000000", None), ("salary", "mucho", None), ("salary", " ", None),
+    ("payments", "12", 12), ("payments", "14", 14), ("payments", "13", None), ("payments", "", None),
+    ("age", "18", 18), ("age", "70", 70), ("age", "17", None), ("age", "71", None),
+    ("age", "35.5", None), ("age", "", None),
+])
+def test_nomina_pagas_y_edad(field, raw, expected):
+    for prefix in ("", "co_buyer_"):
+        form = {"fin_form": "1", "fin_co_buyer_name": "Laura", f"fin_{prefix}{field}": raw}
+        assert fin.values_from_form(form)[prefix + field] == expected
+
+
 def test_resumen_solo_con_datos():
     from app.models.buyer_finance import BuyerFinance
     assert fin.summary(None) == []
     assert fin.summary(BuyerFinance()) == []
     finance = BuyerFinance(**fin.values_from_form(FINANCE_FORM))
     assert fin.summary(finance) == [
-        ("Otro comprador", "Laura Pérez · +34 600 112 233"),
         ("Contrato", "Indefinido"),
-        ("Contrato otro comprador", "Temporal"),
+        ("Nómina", "1.800 €/mes"),
+        ("Pagas", "14 pagas"),
+        ("Edad", "35 años"),
         ("Ahorro", "30.000 €"),
-        ("Al contado", "120.000 €"),
+        ("Al contado", "Sí"),
         ("Financiación", "En estudio"),
         ("Préstamos", "Sí tiene"),
         ("Detalle de préstamos", "Coche: 250 €/mes\nPersonal: 100 €/mes"),
-        ("Notas", "Nómina de 2.000 €"),
+        ("Otro comprador", "Laura Pérez · +34 600 112 233"),
+        ("Datos otro comprador", "Temporal · 1.500 €/mes · 12 pagas · 33 años"),
+        ("Notas", "Aval de los padres"),
     ]
-    assert fin.summary(BuyerFinance(has_loans=False, financing="no_ha_comenzado")) == [
-        ("Financiación", "No ha comenzado"), ("Préstamos", "No tiene")]
+    assert fin.summary(BuyerFinance(has_loans=False, financing="no_ha_comenzado", pays_cash=False)) == [
+        ("Al contado", "No"), ("Financiación", "No ha comenzado"), ("Préstamos", "No tiene")]
+    # Del otro comprador, solo las partes informadas
+    assert fin.summary(BuyerFinance(co_buyer_name="Laura", co_buyer_age=40)) == [
+        ("Otro comprador", "Laura"), ("Datos otro comprador", "40 años")]
 
 
 # ---------------------------------------------------------------------------
@@ -141,8 +181,10 @@ def test_guardar_desde_el_perfil_de_la_alerta_y_leer_en_la_ficha(env):
 
     finance = _finance(env)
     assert finance is not None and finance.co_buyer_name == "Laura Pérez"
-    assert float(finance.savings) == 30000 and float(finance.cash_amount) == 120000
+    assert float(finance.savings) == 30000 and finance.pays_cash is True
     assert finance.has_loans is True and finance.financing == "en_estudio"
+    assert (float(finance.salary), finance.payments, finance.age) == (1800, 14, 35)
+    assert (float(finance.co_buyer_salary), finance.co_buyer_payments, finance.co_buyer_age) == (1500, 12, 33)
     # No va en la nota del seguimiento: el resumen del perfil sigue igual
     stored = _reload(env, alert)
     assert [f.action_type for f in stored.follow_ups] == [FollowUpActionType.CONTACTADO]
@@ -151,8 +193,14 @@ def test_guardar_desde_el_perfil_de_la_alerta_y_leer_en_la_ficha(env):
     # Ficha del comprador: resumen en la cabecera y bloque abierto en el formulario
     html = _buyer_page(env)
     assert "Situación económica" in html
-    assert "Laura Pérez · +34 600 112 233" in html and "30.000 €" in html and "120.000 €" in html
+    assert "Laura Pérez · +34 600 112 233" in html and "30.000 €" in html
+    assert "1.800 €/mes" in html and "Temporal · 1.500 €/mes · 12 pagas · 33 años" in html
     assert 'name="fin_savings"' in html and 'value="30000"' in html
+    assert 'name="fin_salary"' in html and 'value="1800"' in html
+    assert '<option value="14" selected>14</option>' in html and '<option value="35" selected>35</option>' in html
+    assert '<option value="yes" selected>Sí</option>' in html
+    # Con datos guardados, el bloque del otro comprador sale desplegado
+    assert '<div data-fin-co-fields class="sm:col-span-2">' in html
     assert "data-finance open" in html
 
     # Tarjeta del interesado de la alerta (agente de la alerta y admin)
@@ -178,14 +226,16 @@ def test_actualizar_y_vaciar(env):
     created = _finance(env)
     first_id = created.id
 
-    # Actualizar: «No tiene» vacía el detalle; nombre borrado descarta el contrato del otro
-    update = FINANCE_FORM | {"fin_has_loans": "no", "fin_co_buyer_name": "", "fin_savings": "45000"}
+    # Actualizar: «No tiene» vacía el detalle; nombre borrado descarta los datos del otro
+    update = FINANCE_FORM | {"fin_has_loans": "no", "fin_co_buyer_name": "", "fin_savings": "45000",
+                             "fin_pays_cash": "no", "fin_age": ""}
     _save_profile(env, env.users["ana"], alert, form=PROFILE | update)
     finance = _finance(env)
     assert finance.id == first_id
     assert finance.has_loans is False and finance.loans_detail is None
     assert finance.co_buyer_name is None and finance.co_buyer_contract is None
-    assert float(finance.savings) == 45000
+    assert (finance.co_buyer_salary, finance.co_buyer_payments, finance.co_buyer_age) == (None, None, None)
+    assert float(finance.savings) == 45000 and finance.pays_cash is False and finance.age is None
 
     # Vaciar: la fila se conserva con todo vacío y no se pinta nada
     _save_profile(env, env.users["ana"], alert, form=PROFILE | EMPTY_FINANCE_FORM)
@@ -245,12 +295,13 @@ def test_ruta_antigua_de_compradores(env):
     from app.web.routes.alerts import save_search_criteria
     form = PROFILE | {"business_type": "Venta"} | FINANCE_FORM
     fields = {k: form.get(k) for k in ("property_type", "business_type", "min_price", "max_price", "min_bedrooms",
-                                       "max_bedrooms", "min_bathrooms", "elevator", "garage", "notes")}
+                                       "max_bedrooms", "min_bathrooms", "elevator", "garage", "terrace", "notes")}
     request = _request(env, env.admin, f"/buyers/{env.buyer.id}/search-criteria", "POST", form=form)
     response = asyncio.run(save_search_criteria(env.buyer.id, request, agent_id=env.agents["ana"].id,
                                                 db=env.db, **fields))
     assert _flash(response)["category"] == "success"
-    assert float(_finance(env).cash_amount) == 120000
+    finance = _finance(env)
+    assert finance.pays_cash is True and finance.payments == 14 and finance.co_buyer_age == 33
 
 
 def test_formulario_en_el_paso_perfil_y_en_el_modal(env):
@@ -258,9 +309,13 @@ def test_formulario_en_el_paso_perfil_y_en_el_modal(env):
     _, html = _detail(env, env.users["ana"], alert, step="profile")
     # Paso Perfil (sp) y modal de seguimiento (fu): ids distintos en la misma página
     for prefix in ("sp", "fu"):
-        assert f'id="{prefix}FinSavings"' in html and f'id="{prefix}FinLoansDetail"' in html
+        for field in ("FinSavings", "FinLoansDetail", "FinSalary", "FinPayments", "FinAge", "FinCash",
+                      "FinCoSalary", "FinCoPayments", "FinCoAge"):
+            assert f'id="{prefix}{field}"' in html
     assert html.count('name="fin_form"') == 2
     assert "Situación económica" in html and "Sí tiene" in html and "No ha comenzado" in html
+    # Sin datos, el bloque del otro comprador sale oculto
+    assert html.count('<div data-fin-co-fields class="sm:col-span-2 hidden">') == 2
 
 
 # ---------------------------------------------------------------------------
@@ -273,8 +328,8 @@ def test_el_cruce_no_cambia_con_la_situacion_economica(env):
     before = [p.id for p in buyer_matching.matching_properties(env.db, criteria)]
     by_prop_before = {k: buyer_matching.criteria_matches_property(criteria, p) for k, p in env.props.items()}
 
-    env.db.add(BuyerFinance(buyer_id=env.buyer.id, savings=1, cash_amount=1, has_loans=True,
-                            contract="en_paro", financing="no_ha_comenzado"))
+    env.db.add(BuyerFinance(buyer_id=env.buyer.id, savings=1, pays_cash=True, has_loans=True,
+                            contract="en_paro", financing="no_ha_comenzado", salary=1, payments=14, age=18))
     env.db.commit()
     env.db.expire_all()
     assert [p.id for p in buyer_matching.matching_properties(env.db, criteria)] == before
@@ -303,17 +358,23 @@ def test_excel_incluye_las_columnas(env):
     headers = [c.value for c in ws[1]]
     assert headers[:12][-1] == "Notas"
     assert headers[12:] == [
-        "Otro comprador", "Tel. otro comprador", "Ahorro", "Contrato", "Contrato otro comprador",
-        "Financiación", "Préstamos", "Detalle préstamos", "Al contado", "Notas económicas",
+        "Contrato", "Nómina", "Pagas", "Edad",
+        "Otro comprador", "Tel. otro comprador", "Contrato otro comprador",
+        "Nómina otro comprador", "Pagas otro comprador", "Edad otro comprador",
+        "Ahorro", "Al contado", "Financiación", "Préstamos", "Detalle préstamos", "Notas económicas",
     ]
     row = {h: c for h, c in zip(headers, ws[2])}
     assert row["Nombre"].value == "Juan Comprador"
     assert row["Otro comprador"].value == "Laura Pérez"
-    assert row["Ahorro"].value == 30000 and row["Ahorro"].number_format == "#,##0"
-    assert row["Al contado"].value == 120000 and row["Al contado"].number_format == "#,##0"
+    for header, value in (("Ahorro", 30000), ("Nómina", 1800), ("Nómina otro comprador", 1500)):
+        assert row[header].value == value and row[header].number_format == "#,##0"
+    assert (row["Pagas"].value, row["Edad"].value) == (14, 35)
+    assert (row["Pagas otro comprador"].value, row["Edad otro comprador"].value) == (12, 33)
+    assert row["Pagas"].number_format == "General" and row["Edad"].number_format == "General"
+    assert row["Al contado"].value == "Sí" and row["Al contado"].number_format == "General"
     assert (row["Contrato"].value, row["Contrato otro comprador"].value) == ("Indefinido", "Temporal")
     assert (row["Financiación"].value, row["Préstamos"].value) == ("En estudio", "Sí tiene")
-    assert row["Notas económicas"].value == "Nómina de 2.000 €"
+    assert row["Notas económicas"].value == "Aval de los padres"
 
 
 def test_excel_sin_situacion_economica_deja_las_celdas_vacias(env):
@@ -334,3 +395,46 @@ def test_migracion_encadenada():
     text = (BACKEND / "alembic" / "versions" / "x0y1z2a3b4c5_buyer_finances.py").read_text(encoding="utf-8")
     assert "revision = 'x0y1z2a3b4c5'" in text and "down_revision = 'w9x0y1z2a3b4'" in text
     assert "ondelete='CASCADE'" in text and "'buyer_finances'" in text
+    migration = _salary_migration()
+    assert (migration.revision, migration.down_revision) == ("z2a3b4c5d6e7", "y1z2a3b4c5d6")
+
+
+def _salary_migration():
+    path = BACKEND / "alembic" / "versions" / "z2a3b4c5d6e7_buyer_finances_salary_age.py"
+    spec = importlib.util.spec_from_file_location("mig_z2a3b4c5d6e7", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize("amount, expected", [
+    (Decimal("50000"), "Al contado: 50.000 €"),
+    (Decimal("1234567"), "Al contado: 1.234.567 €"),
+    (Decimal("999"), "Al contado: 999 €"),
+    (Decimal("1500.5"), "Al contado: 1.501 €"),
+    (60000, "Al contado: 60.000 €"),
+])
+def test_migracion_formato_de_la_nota(amount, expected):
+    assert _salary_migration().cash_note(amount) == expected
+
+
+def test_migracion_convierte_el_importe_al_contado():
+    """`convert_cash` sobre una tabla mínima: > 0 -> Sí + línea en notas;
+    0 -> No sin tocar las notas; sin importe -> sin cambios."""
+    import sqlalchemy as sa
+    engine = sa.create_engine("sqlite://")
+    with engine.begin() as conn:
+        conn.execute(sa.text("CREATE TABLE buyer_finances (id INTEGER PRIMARY KEY, cash_amount NUMERIC, "
+                             "notes TEXT, pays_cash BOOLEAN)"))
+        conn.execute(sa.text("INSERT INTO buyer_finances (id, cash_amount, notes) VALUES "
+                             "(1, 50000, NULL), (2, 120000, 'Pre-aprobación pedida  '), (3, 0, 'Sin ahorro'), "
+                             "(4, NULL, 'Nada'), (5, 7000, '')"))
+        assert _salary_migration().convert_cash(conn) == 4
+        rows = conn.execute(sa.text("SELECT id, pays_cash, notes FROM buyer_finances ORDER BY id")).fetchall()
+    assert [tuple(r) for r in rows] == [
+        (1, 1, "Al contado: 50.000 €"),
+        (2, 1, "Pre-aprobación pedida\nAl contado: 120.000 €"),
+        (3, 0, "Sin ahorro"),
+        (4, None, "Nada"),
+        (5, 1, "Al contado: 7.000 €"),
+    ]

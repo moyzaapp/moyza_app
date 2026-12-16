@@ -23,9 +23,10 @@ nombra a los elegidos; sin filtro («Todos»), a todos los del comprador.
 Es un documento de trabajo: cabecera en negrita, fila fija, autofiltro y
 fechas en hora de Madrid. Sin fórmulas ni estilos corporativos.
 
-Situación económica (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §B): diez columnas al
-final, tras las del perfil y sus notas (`buyer_finance_service.EXPORT_COLUMNS`),
-con los importes como número.
+Situación económica (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §B y
+PLAN_SITUACION_ECONOMICA_NOMINA_EDAD.md): dieciséis columnas al final, tras las
+del perfil y sus notas (`buyer_finance_service.EXPORT_COLUMNS`), con los
+importes (nóminas y ahorro) como número con separador de miles.
 """
 from datetime import date
 from datetime import datetime
