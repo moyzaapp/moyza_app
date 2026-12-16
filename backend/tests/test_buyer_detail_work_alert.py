@@ -216,6 +216,12 @@ def test_el_admin_elige_agente_y_sin_el_vuelve_a_la_ficha(env):
 
 
 def test_busqueda_duplicada_vuelve_a_la_pestana_de_alertas(env):
+    # Ana conserva acceso al comprador con una alerta suya (cerrada): si su única
+    # alerta fuera la de Bea, haberlo registrado ya no basta
+    # (PLAN_COMPRADORES_CREADOR_ADMIN.md)
+    own = _property_alert(env, "ana", "ana", created_at=T0 - timedelta(days=2))
+    own.status = AlertStatus.COMPLETED
+    env.db.commit()
     _search_alert(env, "bea", created_at=T0 - timedelta(days=1))   # abierta, de otro agente
     response = _create_search(env, env.users["ana"])
     assert response.headers["location"] == f"/buyers/{env.buyer.id}?tab=alerts"

@@ -19,7 +19,7 @@ from fastapi.responses import Response
 from app.web.template_env import templates
 
 from sqlalchemy.orm import Session, contains_eager, joinedload, selectinload
-from sqlalchemy import func, case, or_
+from sqlalchemy import func, case, or_, and_, exists
 
 from app.core.business_calendar import madrid_today
 from app.core.business_calendar import to_utc
@@ -271,17 +271,59 @@ def _page_profiles(db: Session, alerts, with_missing: bool = False):
     return summaries, missing
 
 
+def _created_by_still_counts(db: Session, buyer_id: int, agent_id: Optional[int]) -> bool:
+    """¿Sigue dando acceso «lo registré yo» a un usuario no admin?
+    (PLAN_COMPRADORES_CREADOR_ADMIN.md)
+
+    Sí, salvo que el comprador tenga alertas asignadas a otros agentes y
+    ninguna al agente del usuario (de cualquier status). Sin ficha de agente
+    (`agent_id` None), solo si ninguna alerta del comprador tiene agente.
+    Así un admin que pasa a agente deja de ver los compradores que registró y
+    repartió, y el agente sigue viendo el que creó sin alerta o con la suya.
+    Las alertas sin agente (NULL) no cuentan como «de otro agente». Misma
+    regla que `_created_by_condition` en SQL.
+    """
+    assigned = {
+        row[0]
+        for row in db.query(PropertyAlert.agent_id)
+        .filter(PropertyAlert.buyer_id == buyer_id, PropertyAlert.agent_id.isnot(None))
+        .distinct()
+    }
+    if agent_id is not None and agent_id in assigned:
+        return True
+    return not assigned
+
+
+def _created_by_condition(current_user, agent_id: Optional[int]):
+    """Condición SQL equivalente a `_created_by_still_counts` sobre `Buyer`.
+
+    Dos EXISTS correlacionados con `Buyer.id`; las alertas se miran sin acotar
+    por empresa, igual que `can_access_buyer`.
+    """
+    other_agent = [PropertyAlert.buyer_id == Buyer.id, PropertyAlert.agent_id.isnot(None)]
+    if agent_id is not None:
+        other_agent.append(PropertyAlert.agent_id != agent_id)
+    no_other_agent = ~exists().where(*other_agent)
+    if agent_id is None:
+        return and_(Buyer.created_by == current_user.id, no_other_agent)
+    mine = exists().where(PropertyAlert.buyer_id == Buyer.id, PropertyAlert.agent_id == agent_id)
+    return and_(Buyer.created_by == current_user.id, or_(mine, no_other_agent))
+
+
 def can_access_buyer(buyer: Buyer, current_user, db: Session) -> bool:
     """El admin accede a todos los compradores. El agente, a los que registró
-    él, a los que tienen su ficha asignada como agente responsable del perfil
-    de búsqueda, o a los que tienen alguna alerta suya."""
+    él (salvo que sus alertas estén asignadas solo a otros agentes, ver
+    `_created_by_still_counts`), a los que tienen su ficha asignada como agente
+    responsable del perfil de búsqueda, o a los que tienen alguna alerta suya."""
     if is_admin(current_user):
         return True
 
-    if current_user and buyer.created_by == current_user.id:
-        return True
-
     agent = get_agent_from_user(current_user, db)
+
+    if current_user and buyer.created_by == current_user.id:
+        if _created_by_still_counts(db, buyer.id, agent.id if agent else None):
+            return True
+
     if not agent:
         return False
 
@@ -333,19 +375,21 @@ def visible_buyers_query(db: Session, current_user, company_id):
     """Compradores de la empresa (o de las empresas, vista unificada) que el
     usuario puede ver en listados y buscadores.
 
-    El admin ve todos. El agente ve los que registró él, los que tienen su
-    ficha como agente responsable del perfil de búsqueda, y aquellos cuyas
-    alertas suyas ya iniciaron seguimiento (status distinto de PENDING), así
-    la lista se va llenando a medida que gestiona alertas.
+    El admin ve todos. El agente ve los que registró él (salvo que sus
+    alertas estén asignadas solo a otros agentes: un admin que pasa a agente
+    no hereda los compradores que repartió, ver `_created_by_condition`), los
+    que tienen su ficha como agente responsable del perfil de búsqueda, y
+    aquellos cuyas alertas suyas ya iniciaron seguimiento (status distinto de
+    PENDING), así la lista se va llenando a medida que gestiona alertas.
     """
     query = scope_buyers(db.query(Buyer), company_id)
 
     if is_admin(current_user):
         return query
 
-    conditions = [Buyer.created_by == current_user.id]
-
     agent = get_agent_from_user(current_user, db)
+    conditions = [_created_by_condition(current_user, agent.id if agent else None)]
+
     if agent:
         started_buyer_ids = (
             scope_alerts(db.query(PropertyAlert.buyer_id), company_id)
@@ -1143,7 +1187,8 @@ async def create_buyer(
     principal preseleccionada), que debe ser una de las del usuario.
 
     El comprador queda registrado a nombre del usuario (`created_by`), que es
-    lo que le da acceso al agente que lo creó.
+    lo que le da acceso al agente que lo creó mientras sus alertas no pasen
+    todas a otros agentes (PLAN_COMPRADORES_CREADOR_ADMIN.md).
 
     Teléfono: indicativo + número (PLAN_TELEFONO_COMPRADOR.md); con "Otro…" el
     indicativo llega escrito en `phone_country_code_other`. `phone` es el campo
