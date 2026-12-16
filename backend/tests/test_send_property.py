@@ -504,8 +504,14 @@ def test_ficha_sin_abiertas_usa_la_cerrada_mas_reciente(env):
 
 
 def test_ficha_sin_alerta_propia_no_pinta_el_boton_y_rechaza(env):
-    """Ana registró al comprador (lo ve) pero la única alerta es de Bea."""
-    _complete_profile(env)
+    """Ana ve la ficha (responsable del perfil) pero la única alerta es de Bea.
+
+    Haberlo registrado ya no basta cuando todas sus alertas son de otros
+    agentes (PLAN_COMPRADORES_CREADOR_ADMIN.md): el acceso le llega por el perfil.
+    """
+    criteria = _complete_profile(env)
+    criteria.agent_id = env.agents["ana"].id
+    env.db.commit()
     _alert(env, "bea")
     response, html = _buyer_html(env, env.users["ana"])
     assert response.status_code == 200
