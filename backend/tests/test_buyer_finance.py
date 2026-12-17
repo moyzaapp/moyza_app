@@ -1,6 +1,7 @@
 """
 Perfil económico del comprador (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §B; nómina,
-pagas, edad y «Al contado» Sí/No: PLAN_SITUACION_ECONOMICA_NOMINA_EDAD.md).
+pagas, edad y «Al contado» Sí/No: PLAN_SITUACION_ECONOMICA_NOMINA_EDAD.md;
+«Otro comprador» Sí/No y «Vivienda»: PLAN_OTRO_COMPRADOR_SELECT_VIVIENDA.md).
 
 Rutas y servicios en proceso contra una SQLite en memoria con los modelos
 reales; mismo entorno y helpers que tests/test_alert_search.py (MOYZA y MOES,
@@ -14,12 +15,17 @@ admin, Ana y Bea, comprador Juan de Ana). Cada test parte de una base nueva.
 - No entra en el cruce de propiedades.
 - El Excel de compradores lleva las columnas nuevas al final.
 - Migración z2a3b4c5d6e7: el importe al contado pasa a Sí/No + línea en notas.
+- «Otro comprador» Sin indicar / No / Sí: sin «Sí» se descarta todo lo del otro
+  comprador (nombre y teléfono incluidos). Migración a3b4c5d6e7f8: las filas
+  con nombre o teléfono pasan a «Sí».
+- «Vivienda» primera / segunda: en la ficha y en el Excel, fuera del cruce.
 
     cd backend && python -m pytest tests/test_buyer_finance.py -q
 """
 import asyncio
 import importlib.util
 import inspect
+import re
 from datetime import date, datetime
 from decimal import Decimal
 from io import BytesIO
@@ -49,6 +55,7 @@ BACKEND = Path(__file__).resolve().parent.parent
 # Bloque «Situación económica» tal como lo envía el formulario
 FINANCE_FORM = {
     "fin_form": "1",
+    "fin_has_co_buyer": "yes",
     "fin_co_buyer_name": "  Laura Pérez ",
     "fin_co_buyer_phone": "600 112 233",
     "fin_savings": "30000",
@@ -61,6 +68,7 @@ FINANCE_FORM = {
     "fin_co_buyer_payments": "12",
     "fin_co_buyer_age": "33",
     "fin_financing": "en_estudio",
+    "fin_home_purpose": "first",
     "fin_has_loans": "yes",
     "fin_loans_detail": "Coche: 250 €/mes\nPersonal: 100 €/mes",
     "fin_pays_cash": "yes",
@@ -98,6 +106,7 @@ def test_valores_del_formulario_limpios():
     assert (values["salary"], values["payments"], values["age"]) == (Decimal(1800), 14, 35)
     assert (values["co_buyer_salary"], values["co_buyer_payments"], values["co_buyer_age"]) == (
         Decimal(1500), 12, 33)
+    assert values["has_co_buyer"] is True and values["home_purpose"] == "first"
 
 
 @pytest.mark.parametrize("form, expected", [
@@ -107,14 +116,34 @@ def test_valores_del_formulario_limpios():
     # «No tiene» vacía el detalle
     ({"fin_form": "1", "fin_has_loans": "no", "fin_loans_detail": "Coche"},
      {"has_loans": False, "loans_detail": None}),
-    # Datos del otro comprador sin nombre: se descartan (el teléfono se queda)
-    ({"fin_form": "1", "fin_co_buyer_contract": "temporal", "fin_co_buyer_salary": "1500",
-      "fin_co_buyer_payments": "14", "fin_co_buyer_age": "40", "fin_co_buyer_phone": "600112233",
-      "fin_savings": "1000"},
-     {"co_buyer_contract": None, "co_buyer_salary": None, "co_buyer_payments": None,
-      "co_buyer_age": None, "co_buyer_phone": "34600112233", "savings": Decimal(1000)}),
-    # Solo datos del otro comprador sin nombre: nada que guardar
-    ({"fin_form": "1", "fin_co_buyer_salary": "1500", "fin_co_buyer_age": "40"}, None),
+    # Otro comprador sin indicar: se descarta todo lo suyo, nombre y teléfono incluidos
+    ({"fin_form": "1", "fin_co_buyer_name": "Laura", "fin_co_buyer_contract": "temporal",
+      "fin_co_buyer_salary": "1500", "fin_co_buyer_payments": "14", "fin_co_buyer_age": "40",
+      "fin_co_buyer_phone": "600112233", "fin_savings": "1000"},
+     {"has_co_buyer": None, "co_buyer_name": None, "co_buyer_contract": None, "co_buyer_salary": None,
+      "co_buyer_payments": None, "co_buyer_age": None, "co_buyer_phone": None, "savings": Decimal(1000)}),
+    # Solo datos del otro comprador sin indicar «Sí»: nada que guardar
+    ({"fin_form": "1", "fin_co_buyer_name": "Laura", "fin_co_buyer_phone": "600112233",
+      "fin_co_buyer_salary": "1500", "fin_co_buyer_age": "40"}, None),
+    # «No»: se guarda el No y se descarta todo lo del otro comprador
+    ({"fin_form": "1", "fin_has_co_buyer": "no", "fin_co_buyer_name": "Laura",
+      "fin_co_buyer_phone": "600112233", "fin_co_buyer_contract": "temporal", "fin_co_buyer_age": "40"},
+     {"has_co_buyer": False, "co_buyer_name": None, "co_buyer_phone": None,
+      "co_buyer_contract": None, "co_buyer_age": None}),
+    # «Sí» sin nombre: se guardan teléfono y datos
+    ({"fin_form": "1", "fin_has_co_buyer": "yes", "fin_co_buyer_phone": "600112233",
+      "fin_co_buyer_contract": "temporal"},
+     {"has_co_buyer": True, "co_buyer_name": None, "co_buyer_phone": "34600112233",
+      "co_buyer_contract": "temporal"}),
+    # «Sí» a secas también es un dato
+    ({"fin_form": "1", "fin_has_co_buyer": "yes"}, {"has_co_buyer": True}),
+    # Valor no válido: sin indicar
+    ({"fin_form": "1", "fin_has_co_buyer": "si", "fin_co_buyer_name": "Laura"}, None),
+    # Vivienda: primera / segunda / no válida
+    ({"fin_form": "1", "fin_home_purpose": "first"}, {"home_purpose": "first"}),
+    ({"fin_form": "1", "fin_home_purpose": "second"}, {"home_purpose": "second"}),
+    ({"fin_form": "1", "fin_home_purpose": "third"}, None),
+    ({"fin_form": "1", "fin_home_purpose": "", "fin_age": "30"}, {"home_purpose": None, "age": 30}),
     # Importe con decimales: entero
     ({"fin_form": "1", "fin_salary": "1500.6"}, {"salary": Decimal(1501)}),
     # Al contado: Sí / No / sin indicar
@@ -140,7 +169,8 @@ def test_valores_vacios_y_reglas(form, expected):
 ])
 def test_nomina_pagas_y_edad(field, raw, expected):
     for prefix in ("", "co_buyer_"):
-        form = {"fin_form": "1", "fin_co_buyer_name": "Laura", f"fin_{prefix}{field}": raw}
+        form = {"fin_form": "1", "fin_has_co_buyer": "yes", "fin_co_buyer_name": "Laura",
+                f"fin_{prefix}{field}": raw}
         assert fin.values_from_form(form)[prefix + field] == expected
 
 
@@ -157,17 +187,27 @@ def test_resumen_solo_con_datos():
         ("Ahorro", "30.000 €"),
         ("Al contado", "Sí"),
         ("Financiación", "En estudio"),
+        ("Vivienda", "Primera vivienda"),
         ("Préstamos", "Sí tiene"),
         ("Detalle de préstamos", "Coche: 250 €/mes\nPersonal: 100 €/mes"),
         ("Otro comprador", "Laura Pérez · +34 600 112 233"),
         ("Datos otro comprador", "Temporal · 1.500 €/mes · 12 pagas · 33 años"),
         ("Notas", "Aval de los padres"),
     ]
-    assert fin.summary(BuyerFinance(has_loans=False, financing="no_ha_comenzado", pays_cash=False)) == [
-        ("Al contado", "No"), ("Financiación", "No ha comenzado"), ("Préstamos", "No tiene")]
+    assert fin.summary(BuyerFinance(has_loans=False, financing="no_ha_comenzado", pays_cash=False,
+                                    home_purpose="second", has_co_buyer=False)) == [
+        ("Al contado", "No"), ("Financiación", "No ha comenzado"), ("Vivienda", "Segunda vivienda"),
+        ("Préstamos", "No tiene"), ("Otro comprador", "No")]
     # Del otro comprador, solo las partes informadas
-    assert fin.summary(BuyerFinance(co_buyer_name="Laura", co_buyer_age=40)) == [
+    assert fin.summary(BuyerFinance(has_co_buyer=True, co_buyer_name="Laura", co_buyer_age=40)) == [
         ("Otro comprador", "Laura"), ("Datos otro comprador", "40 años")]
+    # «Sí» sin nombre ni teléfono; «Sí» solo con teléfono
+    assert fin.summary(BuyerFinance(has_co_buyer=True)) == [("Otro comprador", "Sí")]
+    assert fin.summary(BuyerFinance(has_co_buyer=True, co_buyer_phone="34600112233")) == [
+        ("Otro comprador", "+34 600 112 233")]
+    # Sin indicar con datos antiguos (anteriores a la migración): nombre · teléfono
+    assert fin.summary(BuyerFinance(co_buyer_name="Laura", co_buyer_phone="34600112233")) == [
+        ("Otro comprador", "Laura · +34 600 112 233")]
 
 
 # ---------------------------------------------------------------------------
@@ -199,6 +239,8 @@ def test_guardar_desde_el_perfil_de_la_alerta_y_leer_en_la_ficha(env):
     assert 'name="fin_salary"' in html and 'value="1800"' in html
     assert '<option value="14" selected>14</option>' in html and '<option value="35" selected>35</option>' in html
     assert '<option value="yes" selected>Sí</option>' in html
+    assert '<option value="first" selected>Primera vivienda</option>' in html
+    assert 'name="fin_has_co_buyer"' in html and "data-fin-co-select" in html
     # Con datos guardados, el bloque del otro comprador sale desplegado
     assert '<div data-fin-co-fields class="sm:col-span-2">' in html
     assert "data-finance open" in html
@@ -226,16 +268,23 @@ def test_actualizar_y_vaciar(env):
     created = _finance(env)
     first_id = created.id
 
-    # Actualizar: «No tiene» vacía el detalle; nombre borrado descarta los datos del otro
-    update = FINANCE_FORM | {"fin_has_loans": "no", "fin_co_buyer_name": "", "fin_savings": "45000",
-                             "fin_pays_cash": "no", "fin_age": ""}
+    # Actualizar: «No tiene» vacía el detalle; «Otro comprador» = «No» descarta todo lo suyo
+    update = FINANCE_FORM | {"fin_has_loans": "no", "fin_has_co_buyer": "no", "fin_savings": "45000",
+                             "fin_pays_cash": "no", "fin_age": "", "fin_home_purpose": "second"}
     _save_profile(env, env.users["ana"], alert, form=PROFILE | update)
     finance = _finance(env)
     assert finance.id == first_id
     assert finance.has_loans is False and finance.loans_detail is None
-    assert finance.co_buyer_name is None and finance.co_buyer_contract is None
+    assert finance.has_co_buyer is False and finance.home_purpose == "second"
+    assert (finance.co_buyer_name, finance.co_buyer_phone, finance.co_buyer_contract) == (None, None, None)
     assert (finance.co_buyer_salary, finance.co_buyer_payments, finance.co_buyer_age) == (None, None, None)
     assert float(finance.savings) == 45000 and finance.pays_cash is False and finance.age is None
+    assert ("Otro comprador", "No") in fin.summary(finance)
+    # Con «No», el bloque del otro comprador sale oculto y el select en «No»
+    html = _buyer_page(env)
+    assert '<div data-fin-co-fields class="sm:col-span-2 hidden">' in html
+    select = re.search(r'name="fin_has_co_buyer".*?</select>', html, re.S).group(0)
+    assert '<option value="no" selected>No</option>' in select
 
     # Vaciar: la fila se conserva con todo vacío y no se pinta nada
     _save_profile(env, env.users["ana"], alert, form=PROFILE | EMPTY_FINANCE_FORM)
@@ -302,6 +351,7 @@ def test_ruta_antigua_de_compradores(env):
     assert _flash(response)["category"] == "success"
     finance = _finance(env)
     assert finance.pays_cash is True and finance.payments == 14 and finance.co_buyer_age == 33
+    assert finance.has_co_buyer is True and finance.home_purpose == "first"
 
 
 def test_formulario_en_el_paso_perfil_y_en_el_modal(env):
@@ -310,12 +360,21 @@ def test_formulario_en_el_paso_perfil_y_en_el_modal(env):
     # Paso Perfil (sp) y modal de seguimiento (fu): ids distintos en la misma página
     for prefix in ("sp", "fu"):
         for field in ("FinSavings", "FinLoansDetail", "FinSalary", "FinPayments", "FinAge", "FinCash",
-                      "FinCoSalary", "FinCoPayments", "FinCoAge"):
+                      "FinCoSalary", "FinCoPayments", "FinCoAge", "FinCoBuyer", "FinHome", "FinCoName",
+                      "FinCoPhone"):
             assert f'id="{prefix}{field}"' in html
     assert html.count('name="fin_form"') == 2
     assert "Situación económica" in html and "Sí tiene" in html and "No ha comenzado" in html
+    assert "Primera vivienda" in html and "Segunda vivienda" in html
+    assert "Pareja, familiar… que compra también" in html and "Datos del otro comprador" in html
     # Sin datos, el bloque del otro comprador sale oculto
     assert html.count('<div data-fin-co-fields class="sm:col-span-2 hidden">') == 2
+    # Orden del bloque (decisión 6): financiación, vivienda, préstamos, detalle,
+    # otro comprador (select) y sus datos, notas
+    order = [html.index(f'id="sp{field}"') for field in (
+        "FinFinancing", "FinHome", "FinLoans", "FinLoansDetail", "FinCoBuyer", "FinCoName", "FinCoPhone",
+        "FinCoContract", "FinCoSalary", "FinCoPayments", "FinCoAge", "FinNotes")]
+    assert order == sorted(order)
 
 
 # ---------------------------------------------------------------------------
@@ -361,7 +420,8 @@ def test_excel_incluye_las_columnas(env):
         "Contrato", "Nómina", "Pagas", "Edad",
         "Otro comprador", "Tel. otro comprador", "Contrato otro comprador",
         "Nómina otro comprador", "Pagas otro comprador", "Edad otro comprador",
-        "Ahorro", "Al contado", "Financiación", "Préstamos", "Detalle préstamos", "Notas económicas",
+        "Ahorro", "Al contado", "Financiación", "Vivienda", "Préstamos", "Detalle préstamos",
+        "Notas económicas",
     ]
     row = {h: c for h, c in zip(headers, ws[2])}
     assert row["Nombre"].value == "Juan Comprador"
@@ -375,6 +435,26 @@ def test_excel_incluye_las_columnas(env):
     assert (row["Contrato"].value, row["Contrato otro comprador"].value) == ("Indefinido", "Temporal")
     assert (row["Financiación"].value, row["Préstamos"].value) == ("En estudio", "Sí tiene")
     assert row["Notas económicas"].value == "Aval de los padres"
+    assert row["Vivienda"].value == "Primera vivienda"
+
+
+def test_excel_otro_comprador_si_no_sin_nombre():
+    from app.models.buyer_finance import BuyerFinance
+    column = [header for header, _ in fin.EXPORT_COLUMNS].index("Otro comprador")
+    vivienda = [header for header, _ in fin.EXPORT_COLUMNS].index("Vivienda")
+    assert fin.EXPORT_COLUMNS[vivienda - 1][0] == "Financiación"
+    cases = (
+        (BuyerFinance(has_co_buyer=True, co_buyer_name="Laura"), "Laura"),
+        (BuyerFinance(has_co_buyer=True, co_buyer_phone="34600112233"), "Sí"),
+        (BuyerFinance(has_co_buyer=False), "No"),
+        (BuyerFinance(savings=1), ""),
+    )
+    for finance, expected in cases:
+        assert fin.export_values(finance)[column] == expected
+    assert fin.export_values(BuyerFinance(home_purpose="second"))[vivienda] == "Segunda vivienda"
+    # Los importes siguen en su sitio
+    assert [fin.EXPORT_COLUMNS[i][0] for i in fin.EXPORT_AMOUNT_OFFSETS] == [
+        "Nómina", "Nómina otro comprador", "Ahorro"]
 
 
 def test_excel_sin_situacion_economica_deja_las_celdas_vacias(env):
@@ -397,14 +477,50 @@ def test_migracion_encadenada():
     assert "ondelete='CASCADE'" in text and "'buyer_finances'" in text
     migration = _salary_migration()
     assert (migration.revision, migration.down_revision) == ("z2a3b4c5d6e7", "y1z2a3b4c5d6")
+    migration = _co_buyer_migration()
+    assert (migration.revision, migration.down_revision) == ("a3b4c5d6e7f8", "z2a3b4c5d6e7")
 
 
-def _salary_migration():
-    path = BACKEND / "alembic" / "versions" / "z2a3b4c5d6e7_buyer_finances_salary_age.py"
-    spec = importlib.util.spec_from_file_location("mig_z2a3b4c5d6e7", path)
+def _load_migration(filename):
+    path = BACKEND / "alembic" / "versions" / filename
+    spec = importlib.util.spec_from_file_location(f"mig_{filename[:12]}", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def _salary_migration():
+    return _load_migration("z2a3b4c5d6e7_buyer_finances_salary_age.py")
+
+
+def _co_buyer_migration():
+    return _load_migration("a3b4c5d6e7f8_buyer_finances_co_buyer_home.py")
+
+
+def test_migracion_otro_comprador_marca_si_con_nombre_o_telefono():
+    """a3b4c5d6e7f8 sobre una tabla mínima: añade las columnas y pone «Sí» en
+    las filas con nombre o teléfono del otro comprador; el resto, sin indicar.
+    Solo SQL (vale la ruta `--sql`)."""
+    import sqlalchemy as sa
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+
+    module = _co_buyer_migration()
+    source = inspect.getsource(module.upgrade)
+    assert "for " not in source and "fetchall" not in source
+
+    engine = sa.create_engine("sqlite://")
+    with engine.begin() as conn:
+        conn.execute(sa.text("CREATE TABLE buyer_finances (id INTEGER PRIMARY KEY, co_buyer_name VARCHAR, "
+                             "co_buyer_phone VARCHAR, notes TEXT)"))
+        conn.execute(sa.text("INSERT INTO buyer_finances (id, co_buyer_name, co_buyer_phone, notes) VALUES "
+                             "(1, 'Laura', NULL, NULL), (2, NULL, '34600112233', NULL), "
+                             "(3, 'Laura', '34600112233', NULL), (4, NULL, NULL, 'Nada')"))
+        with Operations.context(MigrationContext.configure(conn)):
+            module.upgrade()
+        rows = conn.execute(sa.text(
+            "SELECT id, has_co_buyer, home_purpose FROM buyer_finances ORDER BY id")).fetchall()
+    assert [tuple(r) for r in rows] == [(1, 1, None), (2, 1, None), (3, 1, None), (4, None, None)]
 
 
 @pytest.mark.parametrize("amount, expected", [

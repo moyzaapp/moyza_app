@@ -512,27 +512,31 @@
         if (!problem) showError(block, null);
     });
     // --------------------------------------------- situación económica
-    // (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §B y PLAN_SITUACION_ECONOMICA_NOMINA_EDAD.md).
-    // Bloque `[data-finance]` del macro:
-    //   - datos del otro comprador (`[data-fin-co-fields]`: contrato, nómina,
-    //     pagas y edad): visibles si hay nombre del otro comprador
-    //     (`[data-fin-co-name]`) o si alguno de sus controles ya tiene valor;
+    // (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §B, PLAN_SITUACION_ECONOMICA_NOMINA_EDAD.md
+    // y PLAN_OTRO_COMPRADOR_SELECT_VIVIENDA.md). Bloque `[data-finance]` del macro:
+    //   - datos del otro comprador (`[data-fin-co-fields]`: nombre, teléfono,
+    //     contrato, nómina, pagas y edad): visibles con «Otro comprador» = «Sí»
+    //     (`select[data-fin-co-select]` = "yes"); con «No», ocultos aunque
+    //     tengan valor; sin indicar, solo si alguno de sus controles ya tiene valor;
     //   - detalle de préstamos (`[data-fin-loans-detail]`): visible con «Sí
     //     tiene» (`select[data-fin-loans]` = "yes") o si ya tiene texto.
-    // Ocultar no borra: el servidor descarta los datos del otro comprador sin
-    // nombre y el detalle con «No tiene» (buyer_finance_service.values_from_form).
+    // Ocultar no borra: el servidor descarta los datos del otro comprador si no
+    // es «Sí» y el detalle con «No tiene» (buyer_finance_service.values_from_form).
 
     function hasText(el) {
         return !!el && String(el.value || '').trim() !== '';
     }
 
     function syncFinance(block) {
-        var name = block.querySelector('[data-fin-co-name]');
+        var coSelect = block.querySelector('select[data-fin-co-select]');
         var coWrap = block.querySelector('[data-fin-co-fields]');
         if (coWrap) {
-            var shown = hasText(name);
-            var controls = coWrap.querySelectorAll('input, select');
-            for (var i = 0; i < controls.length && !shown; i++) shown = hasText(controls[i]);
+            var choice = coSelect ? coSelect.value : '';
+            var shown = choice === 'yes';
+            if (choice === '') {
+                var controls = coWrap.querySelectorAll('input, select');
+                for (var i = 0; i < controls.length && !shown; i++) shown = hasText(controls[i]);
+            }
             coWrap.classList.toggle('hidden', !shown);
         }
         var loans = block.querySelector('select[data-fin-loans]');
