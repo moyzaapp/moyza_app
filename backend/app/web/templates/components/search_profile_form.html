@@ -274,18 +274,24 @@
 </div>
 {%- endmacro %}
 
-{# Situación económica del comprador (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §B y
-   PLAN_SITUACION_ECONOMICA_NOMINA_EDAD.md): bloque plegado, abierto si ya hay datos. Campos
-   `fin_*` (no chocan con los del perfil) que se guardan en el mismo POST con
-   buyer_finance_service.store_from_form; `fin_form` dice al servidor que el bloque viene en
-   el formulario. No entra en el cruce ni en los mínimos. Orden: comprador (contrato, nómina,
-   pagas, edad), ahorro, al contado, financiación, otro comprador y sus datos, préstamos, notas.
-   /static/js/search-profile.js muestra los datos del otro comprador (`[data-fin-co-fields]`)
-   solo con nombre y el detalle de préstamos solo con «Sí tiene» (y siempre si ya tienen valor). #}
+{# Situación económica del comprador (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §B,
+   PLAN_SITUACION_ECONOMICA_NOMINA_EDAD.md y PLAN_OTRO_COMPRADOR_SELECT_VIVIENDA.md): bloque
+   plegado, abierto si ya hay datos. Campos `fin_*` (no chocan con los del perfil) que se
+   guardan en el mismo POST con buyer_finance_service.store_from_form; `fin_form` dice al
+   servidor que el bloque viene en el formulario. No entra en el cruce ni en los mínimos.
+   Orden: comprador (contrato, nómina, pagas, edad), ahorro, al contado, financiación y
+   vivienda, préstamos y su detalle, «Otro comprador» (Sin indicar / No / Sí) y sus datos,
+   notas. /static/js/search-profile.js muestra los datos del otro comprador
+   (`[data-fin-co-fields]`) con «Sí» (oculto con «No»; sin indicar, solo si ya tienen valor)
+   y el detalle de préstamos solo con «Sí tiene» (y siempre si ya tiene texto, salvo «No
+   tiene»). Lo oculto se descarta al guardar. #}
 {% macro _finance(f, prefix) -%}
 {% set filled = (f | finance_summary) | length %}
-{% set co_fields_shown = f and (f.co_buyer_name or f.co_buyer_contract or f.co_buyer_salary is not none
-                                or f.co_buyer_payments or f.co_buyer_age) %}
+{% set co_has_values = f and (f.co_buyer_name or f.co_buyer_phone or f.co_buyer_contract
+                              or f.co_buyer_salary is not none or f.co_buyer_payments or f.co_buyer_age) %}
+{% set co_fields_shown = f and (f.has_co_buyer or (f.has_co_buyer is none and co_has_values)) %}
+{% set co_value = ((CoBuyerPreference.YES if f.has_co_buyer else CoBuyerPreference.NO)
+                   if f and f.has_co_buyer is not none else CoBuyerPreference.ANY) %}
 {% set loans_detail_shown = f and (f.has_loans or f.loans_detail) %}
 {% set amount_attrs = 'min="0" step="1" inputmode="numeric"' %}
 <details class="group rounded-xl border border-gray-200" data-finance {% if filled %}open{% endif %}>
@@ -317,34 +323,11 @@
         {{ ui.select("fin_pays_cash", "Al contado", CashPreference.choices(),
                      value=(((CashPreference.YES if f.pays_cash else CashPreference.NO) if f and f.pays_cash is not none else CashPreference.ANY)),
                      empty=none, help="Puede pagar sin hipoteca", id=prefix ~ "FinCash") }}
-        <div class="sm:col-span-2">
-            <div class="sm:w-1/2 sm:pr-2">
-                {{ ui.select("fin_financing", "Financiación", FinancingStatus.choices(), value=(f.financing if f else none),
-                             empty="Sin indicar", id=prefix ~ "FinFinancing") }}
-            </div>
-        </div>
+        {{ ui.select("fin_financing", "Financiación", FinancingStatus.choices(), value=(f.financing if f else none),
+                     empty="Sin indicar", id=prefix ~ "FinFinancing") }}
+        {{ ui.select("fin_home_purpose", "Vivienda", HomePurpose.choices(), value=(f.home_purpose if f else none),
+                     empty=none, id=prefix ~ "FinHome") }}
 
-        {{ ui.field("fin_co_buyer_name", "Otro comprador", value=(f.co_buyer_name or "" if f else ""),
-                    placeholder="Nombre y apellidos", attrs='autocomplete="off" maxlength="120" data-fin-co-name',
-                    id=prefix ~ "FinCoName") }}
-        {{ ui.field("fin_co_buyer_phone", "Tel. otro comprador", type="tel", value=((f.co_buyer_phone | phone_display) if f else ""),
-                    placeholder="Ej: 600 112 233", attrs='autocomplete="off" inputmode="tel" maxlength="30"',
-                    id=prefix ~ "FinCoPhone") }}
-
-        {# Datos del otro comprador: fila propia que aparece con el nombre y empuja lo de abajo #}
-        <div data-fin-co-fields class="sm:col-span-2{% if not co_fields_shown %} hidden{% endif %}">
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
-                {{ ui.select("fin_co_buyer_contract", "Contrato del otro comprador", ContractType.choices(),
-                             value=(f.co_buyer_contract if f else none), empty="Sin indicar", id=prefix ~ "FinCoContract") }}
-                {{ ui.field("fin_co_buyer_salary", "Nómina del otro comprador (€/mes)", type="number",
-                            value=((f.co_buyer_salary | int) if f and f.co_buyer_salary is not none else ""),
-                            placeholder="–", attrs=amount_attrs, id=prefix ~ "FinCoSalary") }}
-                {{ ui.select("fin_co_buyer_payments", "Nº de pagas del otro comprador", PaymentsCount.choices(),
-                             value=(f.co_buyer_payments if f else none), empty=none, id=prefix ~ "FinCoPayments") }}
-                {{ ui.select("fin_co_buyer_age", "Edad del otro comprador", age_choices,
-                             value=(f.co_buyer_age if f else none), empty="Sin indicar", id=prefix ~ "FinCoAge") }}
-            </div>
-        </div>
         <div class="sm:col-span-2">
             <div class="sm:w-1/2 sm:pr-2">
                 {{ ui.select("fin_has_loans", "Préstamos", LoansPreference.choices(),
@@ -356,6 +339,38 @@
         <div class="sm:col-span-2 {% if not loans_detail_shown %}hidden{% endif %}" data-fin-loans-detail>
             {{ ui.field("fin_loans_detail", "Detalle de préstamos", type="textarea", value=(f.loans_detail or "" if f else ""),
                         placeholder="Uno por línea: tipo, cuota mensual, lo que queda…", id=prefix ~ "FinLoansDetail") }}
+        </div>
+
+        <div class="sm:col-span-2">
+            <div class="sm:w-1/2 sm:pr-2">
+                {{ ui.select("fin_has_co_buyer", "Otro comprador", CoBuyerPreference.choices(), value=co_value,
+                             empty=none, help="Pareja, familiar… que compra también",
+                             attrs="data-fin-co-select", id=prefix ~ "FinCoBuyer") }}
+            </div>
+        </div>
+
+        {# Datos del otro comprador: grupo propio que aparece con «Sí» y empuja lo de abajo #}
+        <div data-fin-co-fields class="sm:col-span-2{% if not co_fields_shown %} hidden{% endif %}">
+            <div class="rounded-xl border border-gray-200 p-3 sm:p-4" role="group" aria-labelledby="{{ prefix }}FinCoTitle">
+                <p id="{{ prefix }}FinCoTitle" class="text-xs font-medium text-gray-700 mb-3">Datos del otro comprador</p>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+                    {{ ui.field("fin_co_buyer_name", "Nombre", value=(f.co_buyer_name or "" if f else ""),
+                                placeholder="Nombre y apellidos", attrs='autocomplete="off" maxlength="120"',
+                                id=prefix ~ "FinCoName") }}
+                    {{ ui.field("fin_co_buyer_phone", "Teléfono", type="tel", value=((f.co_buyer_phone | phone_display) if f else ""),
+                                placeholder="Ej: 600 112 233", attrs='autocomplete="off" inputmode="tel" maxlength="30"',
+                                id=prefix ~ "FinCoPhone") }}
+                    {{ ui.select("fin_co_buyer_contract", "Contrato", ContractType.choices(),
+                                 value=(f.co_buyer_contract if f else none), empty="Sin indicar", id=prefix ~ "FinCoContract") }}
+                    {{ ui.field("fin_co_buyer_salary", "Nómina (€/mes)", type="number",
+                                value=((f.co_buyer_salary | int) if f and f.co_buyer_salary is not none else ""),
+                                placeholder="–", attrs=amount_attrs, id=prefix ~ "FinCoSalary") }}
+                    {{ ui.select("fin_co_buyer_payments", "Nº de pagas", PaymentsCount.choices(),
+                                 value=(f.co_buyer_payments if f else none), empty=none, id=prefix ~ "FinCoPayments") }}
+                    {{ ui.select("fin_co_buyer_age", "Edad", age_choices,
+                                 value=(f.co_buyer_age if f else none), empty="Sin indicar", id=prefix ~ "FinCoAge") }}
+                </div>
+            </div>
         </div>
 
         <div class="sm:col-span-2">

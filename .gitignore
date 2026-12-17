@@ -86,3 +86,11 @@ test.py
 backend/app/static/css/tailwind.css
 # Binario standalone de Tailwind descargado por build_css.sh
 backend/.cache/
+
+# --- Planes y notas internas (solo en local, no se suben) ---
+# Cualquier .md en la raíz salvo las guías técnicas que sí viajan con el código
+/*.md
+!/CLAUDE.md
+!/TAILWIND_BUILD.md
+# Decisiones y diseños internos
+/docs/

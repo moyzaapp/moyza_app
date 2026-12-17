@@ -51,11 +51,12 @@ BUYER_HEADERS = [
     "Tipo de inmueble", "Provincia", "Zonas/ciudades", "Presupuesto mín.", "Presupuesto máx.",
     "Notas",
     # Situación económica (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §B y
-    # PLAN_SITUACION_ECONOMICA_NOMINA_EDAD.md), al final
+    # PLAN_SITUACION_ECONOMICA_NOMINA_EDAD.md; «Vivienda»: PLAN_OTRO_COMPRADOR_SELECT_VIVIENDA.md),
+    # al final
     "Contrato", "Nómina", "Pagas", "Edad",
     "Otro comprador", "Tel. otro comprador", "Contrato otro comprador",
     "Nómina otro comprador", "Pagas otro comprador", "Edad otro comprador",
-    "Ahorro", "Al contado", "Financiación", "Préstamos", "Detalle préstamos", "Notas económicas",
+    "Ahorro", "Al contado", "Financiación", "Vivienda", "Préstamos", "Detalle préstamos", "Notas económicas",
 ]
 AGENT_NAME = f"{TAG} AGENTE"
 AGENT2_NAME = f"{TAG} AGENTE DOS"

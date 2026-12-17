@@ -8,9 +8,10 @@ from fastapi.templating import Jinja2Templates
 from app.core import geo
 from app.core.address import street_only
 from app.core.config import settings
-from app.core.constants import (AlertOrigin, BusinessType, CashPreference, ContractType, ElevatorPreference,
-                                FinancingStatus, GaragePreference, LoansPreference, PaymentsCount,
-                                PhoneCountryCodes, TerracePreference, VisitStatus, age_choices)
+from app.core.constants import (AlertOrigin, BusinessType, CashPreference, CoBuyerPreference, ContractType,
+                                ElevatorPreference, FinancingStatus, GaragePreference, HomePurpose,
+                                LoansPreference, PaymentsCount, PhoneCountryCodes, TerracePreference,
+                                VisitStatus, age_choices)
 from app.core.phone import phone_display, split_phone, tel_href, whatsapp_url
 from app.services.property_link import property_public_url
 
@@ -157,6 +158,9 @@ templates.env.globals["LoansPreference"] = LoansPreference
 templates.env.globals["PaymentsCount"] = PaymentsCount
 templates.env.globals["CashPreference"] = CashPreference
 templates.env.globals["age_choices"] = age_choices()
+# «Otro comprador» Sí/No y «Vivienda» (PLAN_OTRO_COMPRADOR_SELECT_VIVIENDA.md)
+templates.env.globals["CoBuyerPreference"] = CoBuyerPreference
+templates.env.globals["HomePurpose"] = HomePurpose
 # Estados de la hoja de visita: borrador, firmada… (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §E)
 templates.env.globals["VisitStatus"] = VisitStatus
 

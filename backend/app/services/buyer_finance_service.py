@@ -1,12 +1,13 @@
-"""Situación económica del comprador (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §B y
-PLAN_SITUACION_ECONOMICA_NOMINA_EDAD.md).
+"""Situación económica del comprador (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §B,
+PLAN_SITUACION_ECONOMICA_NOMINA_EDAD.md y PLAN_OTRO_COMPRADOR_SELECT_VIVIENDA.md).
 
 Datos de la persona en `buyer_finances` (1:1 con `buyers`), todos opcionales:
 del comprador contrato, nómina (€/mes), nº de pagas (12/14) y edad (18..70);
-del otro comprador nombre, teléfono y lo mismo (contrato, nómina, pagas y
-edad, que solo se guardan si tiene nombre); ahorro, «Al contado» (Sí/No),
-financiación, préstamos (+ detalle) y notas. NO entran en el cruce de
-propiedades: `buyer_matching` no importa este módulo ni lee la tabla.
+ahorro, «Al contado» (Sí/No), financiación, «Vivienda» (primera / segunda),
+préstamos (+ detalle); «Otro comprador» (Sin indicar / No / Sí) y, solo con
+«Sí», su nombre, teléfono, contrato, nómina, pagas y edad; y notas. NO entran
+en el cruce de propiedades: `buyer_matching` no importa este módulo ni lee la
+tabla.
 
 Se rellenan en el bloque plegado «Situación económica (opcional)» del
 formulario del perfil (`components/search_profile_form.html`), con nombres
@@ -25,8 +26,8 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
-from app.core.constants import (AGE_MAX, AGE_MIN, CashPreference, ContractType, FinancingStatus, LoansPreference,
-                                PaymentsCount)
+from app.core.constants import (AGE_MAX, AGE_MIN, CashPreference, CoBuyerPreference, ContractType, FinancingStatus,
+                                HomePurpose, LoansPreference, PaymentsCount)
 from app.core.phone import phone_display, storage_phone
 from app.models.buyer import Buyer
 from app.models.buyer_finance import BuyerFinance
@@ -39,11 +40,13 @@ FORM_MARKER = "fin_form"
 FIELDS = (
     "co_buyer_name", "co_buyer_phone", "savings", "contract", "co_buyer_contract",
     "salary", "payments", "age", "co_buyer_salary", "co_buyer_payments", "co_buyer_age",
-    "financing", "has_loans", "loans_detail", "pays_cash", "notes",
+    "financing", "has_loans", "loans_detail", "pays_cash", "notes", "has_co_buyer", "home_purpose",
 )
 AMOUNT_FIELDS = ("savings", "salary", "co_buyer_salary")
-# Datos del otro comprador que se descartan si no tiene nombre (decisión 4)
-CO_BUYER_FIELDS = ("co_buyer_contract", "co_buyer_salary", "co_buyer_payments", "co_buyer_age")
+# Todo lo del otro comprador: se descarta si «Otro comprador» no es «Sí»
+# (PLAN_OTRO_COMPRADOR_SELECT_VIVIENDA.md, decisión 2)
+CO_BUYER_FIELDS = ("co_buyer_name", "co_buyer_phone", "co_buyer_contract", "co_buyer_salary",
+                   "co_buyer_payments", "co_buyer_age")
 # Importes: hasta 999.999.999 € (evita valores absurdos por un error de tecleo)
 MAX_AMOUNT = 999_999_999
 
@@ -96,6 +99,11 @@ def parse_cash(value) -> Optional[bool]:
     return {CashPreference.YES: True, CashPreference.NO: False}.get(_text(value) or "")
 
 
+def parse_co_buyer(value) -> Optional[bool]:
+    """«Otro comprador»: "yes" -> True, "no" -> False, otro -> None (sin indicar)."""
+    return {CoBuyerPreference.YES: True, CoBuyerPreference.NO: False}.get(_text(value) or "")
+
+
 def parse_loans(value) -> Optional[bool]:
     """«Préstamos»: "yes" -> True, "no" -> False, otro -> None (sin indicar)."""
     return {LoansPreference.YES: True, LoansPreference.NO: False}.get(_text(value) or "")
@@ -117,11 +125,11 @@ def values_from_form(form) -> Optional[dict]:
     """Valores limpios del bloque económico, o None si todo va vacío.
 
     - Importes enteros >= 0 (`savings`, nóminas); pagas 12|14; edad 18..70.
-    - Contratos y financiación solo con valores válidos.
+    - Contratos, financiación y vivienda solo con valores válidos.
     - Préstamos: «No tiene» vacía el detalle.
-    - Contrato, nómina, pagas y edad del otro comprador: solo si hay nombre
-      del otro comprador (el JS los oculta sin nombre; si se borra el
-      nombre, se descartan).
+    - Otro comprador: nombre, teléfono, contrato, nómina, pagas y edad solo
+      con «Otro comprador» = «Sí»; con «No» o sin indicar se descartan
+      todos (el JS los oculta).
     """
     get = (lambda field: form.get(form_name(field)))
     values = {
@@ -141,13 +149,15 @@ def values_from_form(form) -> Optional[dict]:
         "loans_detail": _text(get("loans_detail")),
         "pays_cash": parse_cash(get("pays_cash")),
         "notes": _text(get("notes")),
+        "has_co_buyer": parse_co_buyer(get("has_co_buyer")),
+        "home_purpose": _choice(get("home_purpose"), HomePurpose.is_valid),
     }
     phone = _text(get("co_buyer_phone"))
     # Formato guardado como el del comprador si es utilizable; si no, tal cual
     values["co_buyer_phone"] = (storage_phone(phone) or phone) if phone else None
     if values["has_loans"] is False:
         values["loans_detail"] = None
-    if values["co_buyer_name"] is None:
+    if values["has_co_buyer"] is not True:
         for field in CO_BUYER_FIELDS:
             values[field] = None
     if all(value is None for value in values.values()):
@@ -219,6 +229,31 @@ def _cash_text(finance: BuyerFinance) -> Optional[str]:
     return "Sí" if finance.pays_cash else "No"
 
 
+def _co_buyer_text(finance: BuyerFinance) -> Optional[str]:
+    """Fila «Otro comprador»: «No», nombre · teléfono, o «Sí» si no hay ninguno.
+
+    Sin indicar (NULL) con nombre o teléfono (datos anteriores a la migración
+    a3b4c5d6e7f8, que no deberían quedar): nombre · teléfono.
+    """
+    if finance.has_co_buyer is False:
+        return "No"
+    who = " · ".join(
+        part for part in (finance.co_buyer_name, phone_display(finance.co_buyer_phone) or None) if part
+    )
+    if finance.has_co_buyer:
+        return who or "Sí"
+    return who or None
+
+
+def _co_buyer_export(finance: BuyerFinance) -> str:
+    """Columna «Otro comprador» del Excel: el nombre, o «Sí»/«No» si está indicado."""
+    if finance.co_buyer_name:
+        return finance.co_buyer_name
+    if finance.has_co_buyer is None:
+        return ""
+    return "Sí" if finance.has_co_buyer else "No"
+
+
 def _salary_text(value) -> Optional[str]:
     return f"{eur(value)}/mes" if value is not None else None
 
@@ -235,16 +270,15 @@ def summary(finance: Optional[BuyerFinance]) -> list:
     """[(etiqueta, valor)] con los campos informados, en el orden de la ficha.
 
     Lista vacía sin datos (las vistas no pintan el bloque). Importes con
-    separador de miles y «€». Primero el comprador, luego el otro comprador
-    (nombre · teléfono y una fila con sus datos unidos por « · ») y al final
-    las notas (PLAN_SITUACION_ECONOMICA_NOMINA_EDAD.md §3.3).
+    separador de miles y «€». Primero el comprador (con «Vivienda» tras
+    «Financiación»), luego préstamos, el otro comprador («No», «Sí» o nombre ·
+    teléfono, y una fila con sus datos unidos por « · ») y al final las notas
+    (PLAN_SITUACION_ECONOMICA_NOMINA_EDAD.md §3.3 y
+    PLAN_OTRO_COMPRADOR_SELECT_VIVIENDA.md §3.3).
     """
     if not has_data(finance):
         return []
     contracts = ContractType.labels()
-    co_buyer = " · ".join(
-        part for part in (finance.co_buyer_name, phone_display(finance.co_buyer_phone) or None) if part
-    )
     co_buyer_data = " · ".join(part for part in (
         contracts.get(finance.co_buyer_contract),
         _salary_text(finance.co_buyer_salary),
@@ -259,9 +293,10 @@ def summary(finance: Optional[BuyerFinance]) -> list:
         ("Ahorro", eur(finance.savings) if finance.savings is not None else None),
         ("Al contado", _cash_text(finance)),
         ("Financiación", FinancingStatus.labels().get(finance.financing)),
+        ("Vivienda", HomePurpose.labels().get(finance.home_purpose)),
         ("Préstamos", _loans_text(finance)),
         ("Detalle de préstamos", finance.loans_detail),
-        ("Otro comprador", co_buyer or None),
+        ("Otro comprador", _co_buyer_text(finance)),
         ("Datos otro comprador", co_buyer_data or None),
         ("Notas", finance.notes),
     ]
@@ -269,15 +304,17 @@ def summary(finance: Optional[BuyerFinance]) -> list:
 
 
 # (cabecera, ancho) de las columnas del Excel de compradores, tras las del perfil:
-# comprador, otro comprador y el resto (PLAN_SITUACION_ECONOMICA_NOMINA_EDAD.md §3.3)
+# comprador, otro comprador y el resto (PLAN_SITUACION_ECONOMICA_NOMINA_EDAD.md §3.3;
+# «Vivienda» tras «Financiación»: PLAN_OTRO_COMPRADOR_SELECT_VIVIENDA.md §3.3)
 EXPORT_COLUMNS = [
     ("Contrato", 14), ("Nómina", 12), ("Pagas", 8), ("Edad", 8),
     ("Otro comprador", 24), ("Tel. otro comprador", 16), ("Contrato otro comprador", 16),
     ("Nómina otro comprador", 14), ("Pagas otro comprador", 10), ("Edad otro comprador", 10),
-    ("Ahorro", 14), ("Al contado", 10), ("Financiación", 16), ("Préstamos", 12),
+    ("Ahorro", 14), ("Al contado", 10), ("Financiación", 16), ("Vivienda", 16), ("Préstamos", 12),
     ("Detalle préstamos", 32), ("Notas económicas", 40),
 ]
-# Posición (0..) de los importes dentro de EXPORT_COLUMNS: nóminas y ahorro
+# Posición (0..) de los importes dentro de EXPORT_COLUMNS: nóminas y ahorro (la
+# columna «Vivienda» va detrás de todos, así que no los desplaza)
 EXPORT_AMOUNT_OFFSETS = (1, 7, 10)
 
 
@@ -291,7 +328,8 @@ def export_columns() -> list:
 
 def export_values(finance: Optional[BuyerFinance]) -> list:
     """Celdas del Excel en el orden de `EXPORT_COLUMNS` (importes, pagas y
-    edades como número). Sin situación económica, todas vacías."""
+    edades como número; «Otro comprador» con el nombre, o «Sí»/«No» si está
+    indicado y no hay nombre). Sin situación económica, todas vacías."""
     if finance is None:
         return [None] * len(EXPORT_COLUMNS)
     contracts = ContractType.labels()
@@ -300,7 +338,7 @@ def export_values(finance: Optional[BuyerFinance]) -> list:
         _number(finance.salary),
         finance.payments,
         finance.age,
-        finance.co_buyer_name or "",
+        _co_buyer_export(finance),
         finance.co_buyer_phone or "",
         contracts.get(finance.co_buyer_contract, ""),
         _number(finance.co_buyer_salary),
@@ -309,6 +347,7 @@ def export_values(finance: Optional[BuyerFinance]) -> list:
         _number(finance.savings),
         _cash_text(finance) or "",
         FinancingStatus.labels().get(finance.financing, ""),
+        HomePurpose.labels().get(finance.home_purpose, ""),
         _loans_text(finance) or "",
         finance.loans_detail or "",
         finance.notes or "",

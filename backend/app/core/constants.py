@@ -453,6 +453,42 @@ class CashPreference:
         return ((cls.ANY, "Sin indicar"), (cls.NO, "No"), (cls.YES, "Sí"))
 
 
+class CoBuyerPreference:
+    """Select «Otro comprador» de la situación económica: sin indicar / no / sí
+    (PLAN_OTRO_COMPRADOR_SELECT_VIVIENDA.md, decisión 1). En la base de datos
+    `buyer_finances.has_co_buyer` es NULL / False / True (`buyer_finance_service`
+    traduce). Con «Sí» se despliegan y guardan los datos del otro comprador."""
+    ANY = ""
+    NO = "no"
+    YES = "yes"
+
+    @classmethod
+    def choices(cls) -> tuple[tuple[str, str], ...]:
+        return ((cls.ANY, "Sin indicar"), (cls.NO, "No"), (cls.YES, "Sí"))
+
+
+class HomePurpose:
+    """Select «Vivienda» de la situación económica: primera o segunda vivienda
+    (PLAN_OTRO_COMPRADOR_SELECT_VIVIENDA.md, decisión 5;
+    `buyer_finances.home_purpose`, NULL = sin indicar). Dato de la persona: no
+    entra en el cruce ni en los mínimos del perfil."""
+    ANY = ""
+    FIRST = "first"
+    SECOND = "second"
+
+    @classmethod
+    def choices(cls) -> tuple[tuple[str, str], ...]:
+        return ((cls.ANY, "Sin indicar"), (cls.FIRST, "Primera vivienda"), (cls.SECOND, "Segunda vivienda"))
+
+    @classmethod
+    def labels(cls) -> dict:
+        return {value: label for value, label in cls.choices() if value}
+
+    @classmethod
+    def is_valid(cls, value) -> bool:
+        return value in cls.labels()
+
+
 # Edad del comprador y del otro comprador (PLAN_SITUACION_ECONOMICA_NOMINA_EDAD.md,
 # decisión 3; `buyer_finances.age` y `co_buyer_age`)
 AGE_MIN = 18

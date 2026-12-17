@@ -8,7 +8,8 @@ from app.db.base import Base
 
 class BuyerFinance(Base):
     """Situación económica del comprador (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §B;
-    nómina, pagas, edad y «Al contado» Sí/No: PLAN_SITUACION_ECONOMICA_NOMINA_EDAD.md).
+    nómina, pagas, edad y «Al contado» Sí/No: PLAN_SITUACION_ECONOMICA_NOMINA_EDAD.md;
+    «Otro comprador» Sí/No y «Vivienda»: PLAN_OTRO_COMPRADOR_SELECT_VIVIENDA.md).
 
     Una fila por comprador (1:1, `Buyer.finance`), todos los campos opcionales.
     Son datos de la persona, no de la búsqueda: NO entran en el cruce de
@@ -28,6 +29,10 @@ class BuyerFinance(Base):
         unique=True,  # una situación económica por comprador
     )
 
+    # ¿Hay otro comprador? (PLAN_OTRO_COMPRADOR_SELECT_VIVIENDA.md): NULL = sin
+    # indicar, False = no, True = sí. Sin «Sí» no se guarda nada del otro comprador.
+    has_co_buyer = Column(Boolean, nullable=True)
+
     # Otro comprador (pareja, familiar…): nombre y teléfono, no es un Buyer
     co_buyer_name = Column(String, nullable=True)
     co_buyer_phone = Column(String, nullable=True)
@@ -44,13 +49,16 @@ class BuyerFinance(Base):
     payments = Column(SmallInteger, nullable=True)
     age = Column(SmallInteger, nullable=True)
 
-    # Lo mismo del otro comprador: solo se guarda si tiene nombre
+    # Lo mismo del otro comprador: solo se guarda con `has_co_buyer` = True
     co_buyer_salary = Column(Numeric, nullable=True)
     co_buyer_payments = Column(SmallInteger, nullable=True)
     co_buyer_age = Column(SmallInteger, nullable=True)
 
     # Financiación: `FinancingStatus`
     financing = Column(String, nullable=True)
+
+    # Vivienda: `HomePurpose` ("first" primera / "second" segunda / NULL sin indicar)
+    home_purpose = Column(String, nullable=True)
 
     # Préstamos: NULL = sin indicar, False = no tiene, True = sí tiene (detalle en texto libre)
     has_loans = Column(Boolean, nullable=True)
