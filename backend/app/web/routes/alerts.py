@@ -1016,12 +1016,10 @@ async def alerts_page(
         if stage:
             alert_stages[alert.id] = stage
 
-    # Compradores que requieren atención (PLAN_RECORDATORIO_SIN_RESPUESTA.md):
-    # badge «Volver a llamar · intento N de 3», «Sin gestionar» o «Sin actividad» en horas hábiles.
-    # Se calcula sobre los seguimientos ya cargados de la página, sin consultas nuevas.
-    # «Sin actividad» (gestionada y luego nada) solo la ve el admin
-    # (PLAN_SIN_ACTIVIDAD_AGENTES.md D1 y D2).
-    alert_attention = buyer_attention_service.evaluate_alerts(alerts, include_stalled=admin_view)
+    # Los badges de atención («Volver a llamar · intento N de 3», «Sin gestionar»,
+    # «Sin actividad»; PLAN_RECORDATORIO_SIN_RESPUESTA.md) ya no se pintan en el
+    # listado desde 2026-12-18: siguen en el detalle, la campana, el email y el
+    # filtro «Sin gestionar».
 
     # En reserva (PLAN_RESERVA_COMPRADORES.md D8): desde cuándo y si toca revisarla
     reserve_info = _reserve_info(db, [a for a in alerts if a.status == AlertStatus.RESERVED])
@@ -1068,7 +1066,6 @@ async def alerts_page(
             "other_company_alerts": other_company_alerts,
             "locked_alert_ids": locked_alert_ids,
             "alert_stages": alert_stages,
-            "alert_attention": alert_attention,
             "cedable_ids": cedable_ids,
             "cession_groups": cession_groups,
             # Columna "Fecha": última asignación para todos; el admin ve debajo

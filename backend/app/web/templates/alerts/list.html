@@ -424,16 +424,9 @@
                                         {% if alert.id in profile_missing_ids %}
                                         <div class="mt-2">{{ ui.badge("Sin perfil", "gray", extra="whitespace-nowrap") }}</div>
                                         {% endif %}
-                                        {# Requiere atención en horas hábiles: «Volver a llamar · intento N de 3»
-                                           (rojo el tercero), «Sin gestionar» o «Sin actividad» (PLAN_RECORDATORIO_SIN_RESPUESTA.md).
-                                           «Sin actividad» solo le llega al admin (PLAN_SIN_ACTIVIDAD_AGENTES.md) #}
-                                        {% set attn = alert_attention.get(alert.id) %}
-                                        {% if attn %}
-                                        <div class="mt-2" title="Venció el {{ attn.due_label }}">
-                                            {{ ui.badge(attn.badge, attn.tone, dot=True, extra="whitespace-nowrap") }}
-                                            <span class="sr-only">, venció el {{ attn.due_label }}</span>
-                                        </div>
-                                        {% endif %}
+                                        {# Desde 2026-12-18 el listado ya no pinta los badges de atención («Volver a
+                                           llamar · intento N de 3», «Sin gestionar», «Sin actividad»): siguen en el
+                                           detalle, la campana, el email y el filtro «Sin gestionar». #}
                                     </td>
 
                                     <td class="px-6 py-4 text-center">

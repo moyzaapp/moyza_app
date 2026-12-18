@@ -253,7 +253,7 @@ def test_sin_agente_aisla_por_empresa(data):
 def test_agente_ignora_el_parametro(data):
     status, body, _ = _Client(EMAIL.format("ana"), "MOYZA").get("/alerts?attention=sin_gestion")
     assert status == 200
-    # Sin chip del filtro (el badge «Sin gestionar · N d hábiles» de una fila sí puede salir)
+    # Sin chip del filtro
     assert "Quitar el filtro Sin gestionar" not in body
     assert 'name="attention"' not in body
     # Vista por defecto de siempre (abiertas, con las casillas de estado)
@@ -447,19 +447,22 @@ def stalled_data(data):
     return out
 
 
-def test_sin_actividad_solo_la_ve_el_admin_en_el_listado(stalled_data):
+def test_el_listado_ya_no_pinta_badges_de_atencion(stalled_data):
+    """Desde 2026-12-18 el listado no muestra «Sin actividad» ni «Sin gestionar»
+    en las filas, ni para el admin ni para el agente; siguen en el detalle."""
     parada, nunca = f"{TAG} DORA PARADA", f"{TAG} DORA NUNCA"
 
     _, body, _ = _Client(ADMIN_EMAIL, "MOYZA").get(f"/alerts?agent_id={stalled_data['dora']}")
     table = _alerts_table(body)
-    assert "Sin actividad · " in _row(table, parada)
-    assert "Sin gestionar · " in _row(table, nunca)
+    assert parada in table and nunca in table
+    assert "Sin actividad" not in _row(table, parada) and "Venció el" not in _row(table, parada)
+    assert "Sin gestionar · " not in _row(table, nunca) and "Venció el" not in _row(table, nunca)
 
     status, body, _ = _Client(EMAIL.format("dora"), "MOYZA").get("/alerts")
     assert status == 200
     table = _alerts_table(body)
     assert "Sin actividad" not in _row(table, parada) and "Venció el" not in _row(table, parada)
-    assert "Sin gestionar · " in _row(table, nunca)
+    assert "Sin gestionar · " not in _row(table, nunca)
 
 
 def test_sin_actividad_solo_la_ve_el_admin_en_el_detalle(stalled_data):
