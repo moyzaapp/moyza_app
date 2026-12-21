@@ -12,6 +12,14 @@ class CompanyCode:
     # pertenece a MOYZA.
     DEFAULT = MOYZA
 
+    # Dígito de empresa de la referencia off-market (`companies.ref_prefix`,
+    # PLAN_PROPIEDADES_OFF_MARKET.md §3.1): MOYZA 10001…, MOES 20001…. Lo
+    # rellenan la migración b4c5d6e7f8a9 y app/seeds/initial_data.py.
+    REF_PREFIXES = {
+        MOYZA: 1,
+        MOES: 2,
+    }
+
 
 class PhoneCountryCodes:
     """Indicativos telefónicos disponibles en el selector de país de teléfonos."""
@@ -136,6 +144,174 @@ class PropertyStatus:
     @classmethod
     def is_valid(cls, value: str) -> bool:
         return value in cls.values()
+
+
+class PropertySource:
+    """Origen de una propiedad (`properties.source`, PLAN_PROPIEDADES_OFF_MARKET.md D1).
+
+    - ``crm``: la trae la ETL del CRM (o la creó el admin con el formulario de
+      siempre). Es el valor por defecto de la columna: todo lo anterior al plan.
+    - ``off_market``: alta del admin en la sección Off-Market, que no está en
+      el CRM. Va con `referencia` NULL (la clave de la ETL, que así ni la toca
+      ni la archiva) y su referencia interna en `off_market_ref` y `title`.
+    """
+    CRM = "crm"
+    OFF_MARKET = "off_market"
+
+    LABELS = {
+        CRM: "CRM",
+        OFF_MARKET: "Off-market",
+    }
+
+    @classmethod
+    def values(cls) -> tuple[str, ...]:
+        return (cls.CRM, cls.OFF_MARKET)
+
+    @classmethod
+    def is_valid(cls, value: str | None) -> bool:
+        return value in cls.values()
+
+    @classmethod
+    def label(cls, value: str) -> str:
+        return cls.LABELS.get(value, value or "")
+
+
+class PropertyOrientation:
+    """Orientación de un inmueble off-market (select; PLAN_PROPIEDADES_OFF_MARKET.md D9, §3.2)."""
+    LABELS = {
+        "N": "Norte",
+        "S": "Sur",
+        "E": "Este",
+        "O": "Oeste",
+        "NE": "Noreste",
+        "NO": "Noroeste",
+        "SE": "Sureste",
+        "SO": "Suroeste",
+    }
+
+    @classmethod
+    def values(cls) -> tuple[str, ...]:
+        # Tupla ordenada: es también el orden de las opciones del select
+        return tuple(cls.LABELS)
+
+    @classmethod
+    def is_valid(cls, value: str | None) -> bool:
+        return value in cls.LABELS
+
+    @classmethod
+    def label(cls, value: str) -> str:
+        return cls.LABELS.get(value, value or "")
+
+
+class FurnishedState:
+    """Amueblado de un inmueble off-market: sí / no / parcial (PLAN_PROPIEDADES_OFF_MARKET.md D9)."""
+    YES = "yes"
+    NO = "no"
+    PARTIAL = "partial"
+
+    LABELS = {
+        YES: "Amueblado",
+        NO: "Sin amueblar",
+        PARTIAL: "Parcialmente amueblado",
+    }
+
+    @classmethod
+    def values(cls) -> tuple[str, ...]:
+        return (cls.YES, cls.NO, cls.PARTIAL)
+
+    @classmethod
+    def is_valid(cls, value: str | None) -> bool:
+        return value in cls.values()
+
+    @classmethod
+    def label(cls, value: str) -> str:
+        return cls.LABELS.get(value, value or "")
+
+
+class ExteriorKind:
+    """Exterior / interior de un inmueble off-market (PLAN_PROPIEDADES_OFF_MARKET.md D9)."""
+    EXTERIOR = "exterior"
+    INTERIOR = "interior"
+
+    LABELS = {
+        EXTERIOR: "Exterior",
+        INTERIOR: "Interior",
+    }
+
+    @classmethod
+    def values(cls) -> tuple[str, ...]:
+        return (cls.EXTERIOR, cls.INTERIOR)
+
+    @classmethod
+    def is_valid(cls, value: str | None) -> bool:
+        return value in cls.values()
+
+    @classmethod
+    def label(cls, value: str) -> str:
+        return cls.LABELS.get(value, value or "")
+
+
+class EnergyRating:
+    """Certificado energético de un inmueble off-market (`property_off_market_details.energy_rating`).
+
+    Letra de la calificación (A…G), «En trámite» o «Exento». Añadido en la
+    fase 4b de PLAN_PROPIEDADES_OFF_MARKET.md (decisión 10): el RD 390/2021
+    pide la calificación en la publicidad y la ficha PDF la enseña.
+    """
+    PENDING = "pending"
+    EXEMPT = "exempt"
+
+    LABELS = {
+        "A": "A",
+        "B": "B",
+        "C": "C",
+        "D": "D",
+        "E": "E",
+        "F": "F",
+        "G": "G",
+        PENDING: "En trámite",
+        EXEMPT: "Exento",
+    }
+
+    @classmethod
+    def values(cls) -> tuple[str, ...]:
+        # Tupla ordenada: es también el orden de las opciones del select
+        return tuple(cls.LABELS)
+
+    @classmethod
+    def is_valid(cls, value: str | None) -> bool:
+        return value in cls.LABELS
+
+    @classmethod
+    def label(cls, value: str) -> str:
+        return cls.LABELS.get(value, value or "")
+
+    @classmethod
+    def is_letter(cls, value: str | None) -> bool:
+        return value in cls.LABELS and value not in (cls.PENDING, cls.EXEMPT)
+
+
+class PropertyFileKind:
+    """Tipo de archivo de una propiedad off-market (`property_files.kind`, PLAN_PROPIEDADES_OFF_MARKET.md §3.2)."""
+    PHOTO = "photo"
+    DOCUMENT = "document"
+
+    LABELS = {
+        PHOTO: "Foto",
+        DOCUMENT: "Documento",
+    }
+
+    @classmethod
+    def values(cls) -> tuple[str, ...]:
+        return (cls.PHOTO, cls.DOCUMENT)
+
+    @classmethod
+    def is_valid(cls, value: str | None) -> bool:
+        return value in cls.values()
+
+    @classmethod
+    def label(cls, value: str) -> str:
+        return cls.LABELS.get(value, value or "")
 
 
 class PropertyReviewStatus:

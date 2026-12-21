@@ -132,6 +132,16 @@ class Settings:
     WEEK_START_WEEKDAY: int = int(os.getenv("WEEK_START_WEEKDAY", "4"))
     WEEK_START_HOUR: int = int(os.getenv("WEEK_START_HOUR", "14"))
 
+    # Fotos y documentos de las propiedades off-market
+    # (PLAN_PROPIEDADES_OFF_MARKET.md §3.4). Relativa al directorio de trabajo
+    # (/app en el contenedor): cuelga de `storage`, que docker-compose monta
+    # fuera del contenedor, así que persiste entre despliegues. Nunca se sirve
+    # en abierto (AuthMiddleware da 404 en /storage/off_market): solo por las
+    # rutas autenticadas de `web/routes/property_files.py`. Los tests la
+    # cambian a `tmp_path`. Las fotos no se regeneran: entra en la copia de
+    # seguridad de `storage/`.
+    OFF_MARKET_STORAGE_DIR: str = os.getenv("OFF_MARKET_STORAGE_DIR", "storage/off_market")
+
     # Correo de bienvenida con credenciales al crear un usuario
     WELCOME_EMAIL_ENABLED: bool = os.getenv("WELCOME_EMAIL_ENABLED", "true").lower() in {"1", "true", "yes", "on"}
 

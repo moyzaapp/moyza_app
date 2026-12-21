@@ -55,8 +55,10 @@ Propiedades
 {% set show_review_card = review_count or filtro == 'revision' %}
 {# «Sin agente» (ámbar, solo admin; PLAN_PROPIEDAD_SIN_AGENTE_ETL.md §4): el ETL dejó la propiedad sin captador. Solo si hay alguna o es el filtro activo #}
 {% set show_no_agent_card = is_admin and (no_agent_count or filtro == 'sin_agente') %}
-{% set card_count = 2 + (1 if show_review_card else 0) + (1 if show_no_agent_card else 0) %}
-<div class="grid grid-cols-1 {{ {2: 'sm:grid-cols-2', 3: 'sm:grid-cols-3', 4: 'sm:grid-cols-2 lg:grid-cols-4'}[card_count] }} gap-4 sm:gap-6 mb-6 sm:mb-8">
+{# «Off-market» (blue: indigo no está en tokens.md; PLAN_PROPIEDADES_OFF_MARKET.md D17): admin y agente, solo si hay alguna o es el filtro activo #}
+{% set show_off_market_card = off_market_count or filtro == 'off_market' %}
+{% set card_count = 2 + (1 if show_review_card else 0) + (1 if show_no_agent_card else 0) + (1 if show_off_market_card else 0) %}
+<div class="grid grid-cols-1 {{ {2: 'sm:grid-cols-2', 3: 'sm:grid-cols-3', 4: 'sm:grid-cols-2 lg:grid-cols-4', 5: 'sm:grid-cols-3 lg:grid-cols-5'}[card_count] }} gap-4 sm:gap-6 mb-6 sm:mb-8">
 
     <a
         href="/properties?filtro=activas"
@@ -166,6 +168,33 @@ Propiedades
         <p class="text-xs text-gray-500 mt-2">
             El captador del CRM no está en el diccionario del ETL
         </p>
+
+    </a>
+    {% endif %}
+
+    {% if show_off_market_card %}
+    <a
+        href="/properties?filtro=off_market"
+        title="{{ 'Ver propiedades off-market' if is_admin else 'Ver tus propiedades off-market' }}"
+        class="block bg-white rounded-2xl p-4 sm:p-6 border-2 hover:shadow-lg transition-all
+               {% if filtro == 'off_market' %}border-blue-500 ring-2 ring-blue-500/30{% else %}border-gray-200 hover:border-gray-400{% endif %}"
+    >
+
+        <div class="flex items-center justify-between">
+            <div>
+                <p class="text-gray-500 text-xs sm:text-sm">
+                    Off-market
+                </p>
+
+                <h2 class="text-2xl sm:text-3xl font-bold text-blue-600 mt-1 sm:mt-2">
+                    {{ off_market_count }}
+                </h2>
+            </div>
+
+            <div class="w-10 h-10 sm:w-12 sm:h-12 rounded-full bg-blue-100 flex items-center justify-center" aria-hidden="true">
+                <svg class="w-5 h-5 sm:w-6 sm:h-6 text-blue-600" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3.98 8.223A10.477 10.477 0 0 0 1.934 12C3.226 16.338 7.244 19.5 12 19.5c.993 0 1.953-.138 2.863-.395M6.228 6.228A10.451 10.451 0 0 1 12 4.5c4.756 0 8.773 3.162 10.065 7.498a10.522 10.522 0 0 1-4.293 5.774M6.228 6.228 3 3m3.228 3.228 3.65 3.65m7.894 7.894L21 21m-3.228-3.228-3.65-3.65m0 0a3 3 0 1 0-4.243-4.243m4.242 4.242L9.88 9.88"/></svg>
+            </div>
+        </div>
 
     </a>
     {% endif %}

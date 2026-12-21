@@ -68,9 +68,11 @@
 
         <main class="p-4 sm:p-6 lg:p-8">
 
-            {% if request.state.flash_messages %}
+            {# Un flash con `target` lo pinta el bloque al que va (set_flash(..., target=...)), no aquí #}
+            {% set page_flashes = (request.state.flash_messages or []) | rejectattr('target') | list %}
+            {% if page_flashes %}
                 <div class="space-y-3 mb-6" id="flash-messages">
-                    {% for m in request.state.flash_messages %}
+                    {% for m in page_flashes %}
                         {% set category = m.get('category', 'info') %}
                         {% set message = m.get('message', '') %}
 

@@ -417,7 +417,13 @@ def _review_facts(review, prop, now: datetime) -> dict:
         "cross_ran": review.status == S.OK,
     }
     if review.status == S.SKIPPED:
-        if facts["historical"]:
+        if getattr(prop, "is_off_market", False):
+            # Alta off-market (PLAN_PROPIEDADES_OFF_MARKET.md D4): queda `skipped` a
+            # propósito, pero el aviso a todos y el cruce se hicieron al darla de alta
+            facts["skipped_why"] = ("Alta off-market: no pasa por la revisión del captador; al darla de alta se "
+                                    "avisó a todos los agentes y se cruzó con los compradores")
+            facts["cross_ran"] = True
+        elif facts["historical"]:
             facts["skipped_why"] = (f"Entró en el mercado hace más de {settings.PROPERTY_REVIEW_MAX_AGE_DAYS} días: "
                                     "se trató como carga histórica, sin revisión ni cruce")
         elif prop.status != PropertyStatus.ACTIVE:
@@ -449,7 +455,7 @@ def _diagnosis(review, prop, registered: list, simulated_matches: list, match_no
     captador_users = {u.id for u in (facts.get("captador_users") or [])}
     if review.status == S.SKIPPED:
         notes.append(facts.get("skipped_why") or "Sin revisión")
-        if simulated_matches:
+        if simulated_matches and not facts.get("cross_ran"):
             notes.append(f"Aun así, hoy {_n(len(simulated_matches), 'comprador encajaría', 'compradores encajarían')}: "
                          "nadie fue avisado porque sin OK no hay cruce")
         return notes

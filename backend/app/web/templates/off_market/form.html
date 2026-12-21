@@ -1,0 +1,609 @@
+{% extends 'base.html' %}
+{% import "components/ui_macros.html" as ui %}
+{% import "components/phone_macros.html" as phone %}
+{% from "components/property_type_datalist.html" import property_type_datalist %}
+
+{#
+  Alta y edición de una propiedad off-market (PLAN_PROPIEDADES_OFF_MARKET.md §3.5, fase 2).
+
+  Página completa (son muchos campos) con UN solo <form> y cuatro secciones
+  ancladas: Inmueble · Ubicación · Propietario y encargo · Agente y descripción.
+  La barra de secciones es solo navegación (no hay pasos que validar por
+  separado: nada se pierde al moverse). Tras un error el servidor repinta con lo
+  enviado (`values`), el resumen arriba, el mensaje junto a cada campo
+  (`errors`, los `field_errors` de OffMarketError) y la sección marcada en rojo;
+  el JS pone el foco en el primer campo con error.
+
+  Variables: editing, property, action, values, errors, error_message,
+  sections, section_errors, clients, agents, owner_phone_cc,
+  owner_phone_number, *_choices, countries, cities, zones_by_city.
+#}
+
+{% block title %}{{ 'Editar ' ~ property.title if editing else 'Nueva propiedad off-market' }}{% endblock %}
+
+{% block content %}
+{# Campos del macro ui con el valor enviado y el error del servidor #}
+{% macro f(name, label, type="text", required=False, placeholder="", help=None, attrs="", optional_label=False) -%}
+{{ ui.field(name, label, type=type, value=values.get(name, ''), required=required, placeholder=placeholder, help=help, error=errors.get(name), attrs=attrs, optional_label=optional_label) }}
+{%- endmacro %}
+
+{% macro s(name, label, options, required=False, empty="Sin especificar", help=None, attrs="") -%}
+{{ ui.select(name, label, options, value=values.get(name), required=required, empty=empty, help=help, error=errors.get(name), attrs=attrs) }}
+{%- endmacro %}
+
+{% macro err(name, id=None) -%}
+{% if errors.get(name) %}<p {% if id %}id="{{ id }}"{% endif %} class="text-xs text-red-600 mt-1" role="alert">{{ errors.get(name) }}</p>{% endif %}
+{%- endmacro %}
+
+{% macro section_header(number, title, subtitle) -%}
+<header class="px-4 sm:px-6 py-4 border-b border-gray-200">
+    <h2 class="text-lg font-bold text-gray-900">{{ number }}. {{ title }}</h2>
+    {% if subtitle %}<p class="text-sm text-gray-500 mt-0.5">{{ subtitle }}</p>{% endif %}
+</header>
+{%- endmacro %}
+
+{% set subheading = "text-xs font-semibold uppercase tracking-wide text-gray-500" %}
+{% set count_attrs = 'inputmode="numeric" min="0" step="1"' %}
+
+{% set back_url = ('/properties/' ~ property.id) if editing else '/off-market' %}
+
+<div class="max-w-4xl mx-auto space-y-6">
+
+    <div>
+        <a href="{{ back_url }}" class="inline-flex items-center gap-1 text-sm text-gray-500 hover:text-gray-700">
+            <svg class="w-4 h-4" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10.5 19.5 3 12m0 0 7.5-7.5M3 12h18"/></svg>
+            {{ 'Volver a la ficha' if editing else 'Volver a Off-Market' }}
+        </a>
+        <div class="mt-2">
+            {% if editing %}
+            {{ ui.page_header("Editar propiedad " ~ property.title, "Off-market · " ~ company_name ~ ". La referencia y la empresa no cambian.") }}
+            {% else %}
+            {{ ui.page_header("Nueva propiedad off-market", "Al guardar recibe la siguiente referencia interna de " ~ company_name ~ " y entra activa, visible para todos los agentes.") }}
+            {% endif %}
+        </div>
+    </div>
+
+    {# Barra de secciones: anclas al mismo formulario; rojo = sección con errores #}
+    <nav aria-label="Secciones del formulario" class="sticky z-20 py-2 bg-gray-50" style="top: 4rem;">
+        <ol class="flex gap-2 overflow-x-auto">
+            {% for key, label in sections %}
+            {% set n_errors = section_errors.get(key, 0) %}
+            <li class="shrink-0">
+                <a href="#{{ key }}" data-section-link="{{ key }}"
+                   class="inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-sm font-medium transition-colors bg-white {{ 'border-red-200 text-red-700' if n_errors else 'border-gray-200 text-gray-600 hover:text-gray-900' }}">
+                    <span data-section-number class="w-6 h-6 rounded-full flex items-center justify-center text-xs font-semibold {{ 'bg-red-600 text-white' if n_errors else 'bg-gray-100 text-gray-700' }}">{{ loop.index }}</span>
+                    {{ label }}
+                    {% if n_errors %}<span class="sr-only">({{ n_errors }} {{ 'error' if n_errors == 1 else 'errores' }})</span>{% endif %}
+                </a>
+            </li>
+            {% endfor %}
+        </ol>
+    </nav>
+
+    {% if error_message or errors %}
+    <div id="formErrors" tabindex="-1" class="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-red-900 flex items-start gap-3" role="alert">
+        <svg class="w-5 h-5 shrink-0 mt-0.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m9-.75a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-9 3.75h.008v.008H12v-.008Z"/></svg>
+        <div class="min-w-0">
+            <p class="text-sm font-semibold">{{ error_message or 'Revisa los campos marcados.' }}</p>
+            {% if errors | length > 1 %}
+            <ul class="mt-2 list-disc pl-5 space-y-1 text-sm text-red-800">
+                {% for name, message in errors.items() %}
+                {% set anchor = {'owner_phone': 'owner_phone_number', 'form': 'inmueble'}.get(name, name) %}
+                <li><a href="#{{ anchor }}" class="underline underline-offset-2 hover:text-red-800">{{ message }}</a></li>
+                {% endfor %}
+            </ul>
+            {% endif %}
+        </div>
+    </div>
+    {% endif %}
+
+    <form id="offMarketForm" method="post" action="{{ action }}" data-once class="space-y-6">
+
+        {# ------------------------------------------------------------ 1. Inmueble #}
+        <section id="inmueble" data-section="inmueble" class="bg-white rounded-2xl border border-gray-200" style="scroll-margin-top: 8.5rem;">
+            {{ section_header(1, "Inmueble", "Tipo, precio y características") }}
+            <div class="p-4 sm:p-6 space-y-6">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                        {{ f("property_type", "Tipo de inmueble", required=True, placeholder="Piso, chalet, local…", attrs='list="propertyTypeOptions" autocomplete="off"') }}
+                        {{ property_type_datalist("propertyTypeOptions") }}
+                    </div>
+                    {{ s("business_type", "Operación", business_choices, required=True, empty="Elige Venta o Alquiler") }}
+
+                    <div>
+                        <label for="price" class="block text-sm font-medium text-gray-700 mb-1">Precio <span class="text-red-500" aria-hidden="true">*</span></label>
+                        <div class="flex gap-2">
+                            <input type="text" id="price" name="price" value="{{ values.get('price', '') }}" required
+                                   inputmode="decimal" autocomplete="off" placeholder="150.000"
+                                   {% if errors.price %}aria-invalid="true" aria-describedby="price_error"{% endif %}
+                                   class="{{ ui.input_class | replace('w-full ', '') }} flex-1 min-w-0 {% if errors.price %}border-red-500{% endif %}">
+                            <label for="moneda" class="sr-only">Moneda</label>
+                            <select id="moneda" name="moneda" class="{{ ui.input_class | replace('w-full ', '') }} w-24 shrink-0">
+                                {% for code in ("EUR", "USD", "GBP") %}
+                                <option value="{{ code }}" {% if (values.get('moneda') or 'EUR') == code %}selected{% endif %}>{{ code }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        {{ err("price", "price_error") }}
+                        {{ err("moneda") }}
+                    </div>
+                    <div class="hidden sm:block" aria-hidden="true"></div>
+
+                    <div>
+                        {{ f("estado_inmueble", "Estado del inmueble", placeholder="Buen estado, a reformar…", attrs='list="estadoInmuebleOptions" autocomplete="off"') }}
+                        <datalist id="estadoInmuebleOptions">
+                            {% for option in ("Nuevo", "Buen estado", "A reformar", "Reformado", "En construcción", "No disponible") %}<option value="{{ option }}"></option>{% endfor %}
+                        </datalist>
+                    </div>
+                    <div>
+                        {{ f("situacion", "Situación", placeholder="Libre, alquilado, ocupado", attrs='list="situacionOptions" autocomplete="off"') }}
+                        <datalist id="situacionOptions">
+                            {% for option in ("Libre", "Alquilado", "Ocupado") %}<option value="{{ option }}"></option>{% endfor %}
+                        </datalist>
+                    </div>
+                </div>
+
+                <div class="space-y-3">
+                    <h3 class="{{ subheading }}">Superficie y distribución</h3>
+                    <div class="grid grid-cols-2 sm:grid-cols-3 gap-4">
+                        {{ f("m2_construidos", "M² construidos", required=True, placeholder="95", attrs='inputmode="decimal" autocomplete="off"') }}
+                        {{ f("m2_utiles", "M² útiles", placeholder="80", attrs='inputmode="decimal" autocomplete="off"') }}
+                        {{ f("planta", "Planta", placeholder="3º") }}
+                        {{ f("num_dormitorios", "Dormitorios", type="number", required=True, attrs=count_attrs) }}
+                        {{ f("num_banos_aseos", "Baños y aseos", type="number", required=True, attrs=count_attrs) }}
+                        {{ f("num_salones", "Salones", type="number", attrs=count_attrs) }}
+                        {{ f("num_terrazas", "Terrazas", type="number", attrs=count_attrs) }}
+                        {{ f("num_armarios", "Armarios", type="number", attrs=count_attrs) }}
+                        {{ f("num_garaje_aparcam", "Plazas de garaje", type="number", attrs=count_attrs) }}
+                        {{ f("num_ascensores", "Ascensores", type="number", attrs=count_attrs) }}
+                        {{ f("num_despachos", "Despachos", type="number", attrs=count_attrs) }}
+                        {{ f("num_locales", "Locales", type="number", attrs=count_attrs) }}
+                    </div>
+                </div>
+
+                {# Extras (D9): Sí/No con opción vacía, «Sin especificar» = no se sabe #}
+                <div class="space-y-3">
+                    <h3 class="{{ subheading }}">Extras</h3>
+                    <div class="grid grid-cols-2 sm:grid-cols-3 gap-4">
+                        {{ f("year_built", "Año de construcción", type="number", placeholder="1995", attrs='inputmode="numeric" min="1500" step="1"') }}
+                        {{ s("orientation", "Orientación", orientation_choices) }}
+                        {{ f("heating", "Calefacción", placeholder="Gas natural", attrs='maxlength="100"') }}
+                        {{ s("has_air_conditioning", "Aire acondicionado", yes_no) }}
+                        {{ s("furnished", "Amueblado", furnished_choices) }}
+                        {{ s("exterior", "Exterior / interior", exterior_choices) }}
+                        {{ s("has_pool", "Piscina", yes_no) }}
+                        {{ s("has_garden", "Jardín", yes_no) }}
+                        {{ s("has_storage", "Trastero", yes_no) }}
+                        {{ f("community_fee", "Comunidad (€/mes)", placeholder="45", attrs='inputmode="decimal" autocomplete="off"') }}
+                        {{ f("ibi", "IBI (€/año)", placeholder="320", attrs='inputmode="decimal" autocomplete="off"') }}
+                        {{ s("energy_rating", "Certificado energético", energy_choices) }}
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        {# ------------------------------------------------------------ 2. Ubicación (D11) #}
+        <section id="ubicacion" data-section="ubicacion" class="bg-white rounded-2xl border border-gray-200" style="scroll-margin-top: 8.5rem;">
+            {{ section_header(2, "Ubicación", "Población y zona con sugerencias; puedes escribir una nueva") }}
+            <div class="p-4 sm:p-6">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                        {{ f("pais", "País", placeholder="España", attrs='list="countryOptions" autocomplete="off"') }}
+                        <datalist id="countryOptions">{% for country in countries %}<option value="{{ country }}"></option>{% endfor %}</datalist>
+                    </div>
+                    <div>
+                        <label for="cod_postal" class="block text-sm font-medium text-gray-700 mb-1">Código postal <span class="text-red-500" aria-hidden="true">*</span></label>
+                        <input type="text" id="cod_postal" name="cod_postal" value="{{ values.get('cod_postal', '') }}" required
+                               maxlength="5" inputmode="numeric" autocomplete="postal-code" placeholder="23001"
+                               aria-describedby="cod_postal_provincia{% if errors.cod_postal %} cod_postal_error{% endif %}"
+                               {% if errors.cod_postal %}aria-invalid="true"{% endif %}
+                               class="{{ ui.input_class }} {% if errors.cod_postal %}border-red-500{% endif %}">
+                        {# Solo informativa: la provincia no se guarda, se deduce del CP (D11, como el formulario de Propiedades) #}
+                        <p id="cod_postal_provincia" class="text-xs text-gray-500 mt-1" aria-live="polite">
+                            Provincia (según CP): <span id="cod_postal_provincia_value" class="font-medium text-gray-700">—</span>
+                        </p>
+                        {{ err("cod_postal", "cod_postal_error") }}
+                    </div>
+                    <div>
+                        {{ f("city", "Población", required=True, placeholder="Jaén", attrs='list="cityOptions" autocomplete="off"') }}
+                        <datalist id="cityOptions">{% for city in cities %}<option value="{{ city }}"></option>{% endfor %}</datalist>
+                    </div>
+                    <div>
+                        {{ f("zona", "Zona", placeholder="Centro", help="Sugerencias de la población elegida", attrs='list="zoneOptions" autocomplete="off"') }}
+                        <datalist id="zoneOptions"></datalist>
+                    </div>
+                    <div class="sm:col-span-2">
+                        {{ f("address", "Dirección", required=True, placeholder="Calle Real 12, 3º B", help="Calle, número, piso y puerta", attrs='autocomplete="off"') }}
+                    </div>
+                    {{ f("ref_catastral", "Ref. catastral", optional_label=True, attrs='autocomplete="off"') }}
+                </div>
+            </div>
+        </section>
+
+        {# ------------------------------------------------------------ 3. Propietario y encargo (D7, D8) #}
+        <section id="propietario" data-section="propietario" class="bg-white rounded-2xl border border-gray-200" style="scroll-margin-top: 8.5rem;">
+            {{ section_header(3, "Propietario y encargo", "Si el propietario ya existe se reutiliza; si es de la otra empresa, se añade a " ~ company_name) }}
+            <div class="p-4 sm:p-6 space-y-6">
+
+                {% set owner_mode = values.get('owner_mode') or ('list' if editing else 'phone') %}
+                <fieldset class="space-y-4">
+                    <legend class="block text-sm font-medium text-gray-700 mb-2">Propietario <span class="text-red-500" aria-hidden="true">*</span></legend>
+                    <div class="inline-flex rounded-xl border border-gray-300 p-0.5 bg-white" role="radiogroup" aria-label="Cómo indicar el propietario">
+                        {% for mode, label in (("phone", "Buscar por teléfono"), ("list", "Elegir de la lista")) %}
+                        <label class="cursor-pointer rounded-lg px-3 py-2 text-sm font-medium transition-colors {{ 'bg-gray-900 text-white' if owner_mode == mode else 'text-gray-700 hover:bg-gray-50' }}" data-owner-mode-label="{{ mode }}">
+                            <input type="radio" name="owner_mode" value="{{ mode }}" class="sr-only" {% if owner_mode == mode %}checked{% endif %}>
+                            {{ label }}
+                        </label>
+                        {% endfor %}
+                    </div>
+
+                    {# Buscar por teléfono: al salir del campo se consulta si ya existe #}
+                    <div data-owner-panel="phone" class="space-y-4" {% if owner_mode != 'phone' %}hidden{% endif %}>
+                        {{ phone.phone_field("owner_phone_", owner_phone_cc, owner_phone_number, label="Teléfono del propietario", error=errors.get('owner_phone')) }}
+                        {# «Usar este» con un cliente de esta empresa: se envía su id (la lista no se envía en este modo) #}
+                        <input type="hidden" id="ownerClientId" name="client_id" value="{{ values.get('client_id', '') if owner_mode == 'phone' else '' }}">
+                        {% if owner_mode == 'phone' %}{{ err("client_id") }}{% endif %}
+                        <div id="ownerLookup" class="hidden" aria-live="polite"></div>
+                        <div id="ownerNewFields" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            {{ f("owner_name", "Nombre del propietario", placeholder="Nombre y apellidos", attrs='autocomplete="off" maxlength="200"', help="Solo si no existe ya") }}
+                            {{ f("owner_email", "Email del propietario", type="email", optional_label=True, attrs='autocomplete="off" inputmode="email"') }}
+                        </div>
+                    </div>
+
+                    {# Elegir de la lista: clientes de la empresa activa #}
+                    <div data-owner-panel="list" {% if owner_mode != 'list' %}hidden{% endif %}>
+                        {% set ns = namespace(options=[]) %}
+                        {% for client in clients %}
+                        {% set ns.options = ns.options + [(client.id, client.name ~ ((' · ' ~ (client.phone | phone_display)) if client.phone else ''))] %}
+                        {% endfor %}
+                        {{ s("client_id", "Propietario", ns.options, empty="Elige un propietario",
+                             help=("El propietario actual sale elegido; cámbialo solo si es otro." if editing else "Clientes de " ~ company_name)) }}
+                    </div>
+                </fieldset>
+
+                <div class="space-y-3">
+                    <h3 class="{{ subheading }}">Encargo</h3>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                            <label for="fees" class="block text-sm font-medium text-gray-700 mb-1">Honorarios</label>
+                            <div class="flex gap-2">
+                                <input type="text" id="fees" name="fees" value="{{ values.get('fees', '') }}" inputmode="decimal" autocomplete="off" placeholder="3 o 2.500"
+                                       aria-describedby="fees_help{% if errors.fees %} fees_error{% endif %}" {% if errors.fees %}aria-invalid="true"{% endif %}
+                                       class="{{ ui.input_class | replace('w-full ', '') }} flex-1 min-w-0 {% if errors.fees %}border-red-500{% endif %}">
+                                <label for="fees_unit" class="sr-only">Unidad de los honorarios</label>
+                                <select id="fees_unit" name="fees_unit" class="{{ ui.input_class | replace('w-full ', '') }} w-24 shrink-0">
+                                    {% for unit in ("€", "%") %}<option value="{{ unit }}" {% if (values.get('fees_unit') or '€') == unit %}selected{% endif %}>{{ unit }}</option>{% endfor %}
+                                </select>
+                            </div>
+                            <p id="fees_help" class="text-xs text-gray-500 mt-1">Importe en euros o porcentaje (más IVA)</p>
+                            {{ err("fees", "fees_error") }}
+                        </div>
+                        {{ f("llaves", "Llaves", placeholder="En oficina, juego nº 4") }}
+                        {{ s("exclusive", "Exclusiva", yes_no) }}
+                        <div id="exclusiveMonthsWrap" {% if values.get('exclusive') != '1' %}hidden{% endif %}>
+                            {{ f("exclusive_months", "Meses de exclusiva", type="number", placeholder="6", attrs='inputmode="numeric" min="1" max="120" step="1"') }}
+                        </div>
+                        <div class="sm:col-span-2">
+                            {{ f("mandato_acuerdo", "Mandato / acuerdo", type="textarea", placeholder="Condiciones del encargo con el propietario") }}
+                        </div>
+                        <div class="sm:col-span-2">
+                            {{ f("internal_notes", "Notas internas", type="textarea", help="Solo las ve el administrador") }}
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        {# ------------------------------------------------------------ 4. Agente y descripción #}
+        <section id="agente" data-section="agente" class="bg-white rounded-2xl border border-gray-200" style="scroll-margin-top: 8.5rem;">
+            {{ section_header(4, "Agente y descripción", "Captador y texto comercial del inmueble") }}
+            <div class="p-4 sm:p-6 space-y-4">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    {% set ns_agents = namespace(options=[]) %}
+                    {% for agent in agents %}
+                    {% set ns_agents.options = ns_agents.options + [(agent.id, agent.name ~ (' (baja)' if agent.is_active is false else ''))] %}
+                    {% endfor %}
+                    {{ s("agent_id", "Agente captador", ns_agents.options, required=True, empty="Elige el agente") }}
+                    {% if editing %}
+                    {{ s("status", "Estado comercial", status_choices, empty=None) }}
+                    {% endif %}
+                </div>
+
+                <div>
+                    <label for="description" class="block text-sm font-medium text-gray-700 mb-1">Descripción <span class="text-red-500" aria-hidden="true">*</span></label>
+                    <textarea id="description" name="description" rows="8" required
+                              placeholder="Texto comercial: lo que verá el comprador en la ficha"
+                              aria-describedby="description_count{% if errors.description %} description_error{% endif %}"
+                              {% if errors.description %}aria-invalid="true"{% endif %}
+                              class="{{ ui.input_class }} resize-y {% if errors.description %}border-red-500{% endif %}">{{ values.get('description', '') }}</textarea>
+                    <p id="description_count" class="text-xs text-gray-500 mt-1" aria-live="polite">{{ (values.get('description') or '') | length }} caracteres</p>
+                    {{ err("description", "description_error") }}
+                </div>
+            </div>
+        </section>
+
+        <div class="flex flex-col-reverse sm:flex-row sm:justify-end gap-3">
+            {{ ui.button("Cancelar", "secondary", href=back_url, full_mobile=True) }}
+            {{ ui.button("Guardar cambios" if editing else "Guardar", "primary", type="submit", full_mobile=True) }}
+        </div>
+    </form>
+</div>
+
+<script type="application/json" id="zonesByCity">{{ zones_by_city | tojson }}</script>
+<script src="{{ static_url('/static/js/phone-field.js') }}"></script>
+<script>
+(function () {
+    'use strict';
+    var form = document.getElementById('offMarketForm');
+    if (!form) return;
+
+    // --- Provincia según el CP (copia de updateProvinciaHint de properties/form.html) ---
+    var GEO_CP = {{ (geo_cp if geo_cp is defined else {}) | tojson }};
+    function updateProvinciaHint() {
+        var cpInput = document.getElementById('cod_postal');
+        var paisInput = document.getElementById('pais');
+        var output = document.getElementById('cod_postal_provincia_value');
+        if (!cpInput || !output) return;
+        var cp = (cpInput.value || '').trim();
+        var pais = ((paisInput && paisInput.value) || '').trim().toLowerCase();
+        var spain = pais === '' || (GEO_CP.spain_aliases || []).indexOf(pais) !== -1;
+        var provincia = spain && /^\d{5}$/.test(cp) ? (GEO_CP.provincias || {})[cp.slice(0, 2)] : null;
+        output.textContent = provincia || (cp ? (GEO_CP.no_province || 'Sin provincia') : '—');
+    }
+    ['cod_postal', 'pais'].forEach(function (id) {
+        var input = document.getElementById(id);
+        if (input) input.addEventListener('input', updateProvinciaHint);
+    });
+    updateProvinciaHint();
+
+    // --- Zonas de la población elegida (D11): sugerencias, se puede escribir otra ---
+    var zonesByCity = {};
+    try { zonesByCity = JSON.parse(document.getElementById('zonesByCity').textContent) || {}; } catch (e) {}
+    function key(text) {
+        return String(text || '').normalize('NFD').replace(/[̀-ͯ]/g, '').trim().toLowerCase();
+    }
+    var zonesByKey = {};
+    Object.keys(zonesByCity).forEach(function (city) {
+        var k = key(city);
+        zonesByKey[k] = (zonesByKey[k] || []).concat(zonesByCity[city]);
+    });
+    var cityInput = document.getElementById('city');
+    var zoneList = document.getElementById('zoneOptions');
+    function updateZones() {
+        if (!cityInput || !zoneList) return;
+        var zones = zonesByKey[key(cityInput.value)] || [];
+        zoneList.textContent = '';
+        zones.forEach(function (zone) {
+            var option = document.createElement('option');
+            option.value = zone;
+            zoneList.appendChild(option);
+        });
+    }
+    if (cityInput) {
+        cityInput.addEventListener('input', updateZones);
+        cityInput.addEventListener('change', updateZones);
+    }
+    updateZones();
+
+    // --- Exclusiva: los meses solo con «Sí» ---
+    var exclusive = document.getElementById('exclusive');
+    var monthsWrap = document.getElementById('exclusiveMonthsWrap');
+    function updateExclusive() {
+        if (exclusive && monthsWrap) monthsWrap.hidden = exclusive.value !== '1';
+    }
+    if (exclusive) exclusive.addEventListener('change', updateExclusive);
+    updateExclusive();
+
+    // --- Contador de la descripción ---
+    var description = document.getElementById('description');
+    var counter = document.getElementById('description_count');
+    function updateCounter() {
+        var n = (description.value || '').length;
+        counter.textContent = n + (n === 1 ? ' carácter' : ' caracteres');
+    }
+    if (description && counter) {
+        description.addEventListener('input', updateCounter);
+        updateCounter();
+    }
+
+    // --- Propietario (D7): buscar por teléfono o elegir de la lista ---
+    var panels = form.querySelectorAll('[data-owner-panel]');
+    var modeLabels = form.querySelectorAll('[data-owner-mode-label]');
+    var clientIdHidden = document.getElementById('ownerClientId');
+    var lookupBox = document.getElementById('ownerLookup');
+    var newFields = document.getElementById('ownerNewFields');
+    var phoneField = form.querySelector('[data-owner-panel="phone"] [data-phone-field]');
+    var phoneNumber = phoneField && phoneField.querySelector('[data-phone-number]');
+    var phoneCountry = phoneField && phoneField.querySelector('[data-phone-country]');
+    var phoneOther = phoneField && phoneField.querySelector('[data-phone-other]');
+    var phoneOtherWrap = phoneField && phoneField.querySelector('[data-phone-other-wrap]');
+
+    // El panel que no se usa no se envía: así `client_id` llega de un solo sitio
+    function setOwnerMode(mode) {
+        panels.forEach(function (panel) {
+            var on = panel.dataset.ownerPanel === mode;
+            panel.hidden = !on;
+            panel.querySelectorAll('input, select, textarea').forEach(function (el) {
+                if (el === clientIdHidden) {
+                    el.disabled = !on || !el.value;
+                } else if (el === phoneOther) {
+                    el.disabled = !on || (phoneOtherWrap && phoneOtherWrap.classList.contains('hidden'));
+                } else {
+                    el.disabled = !on;
+                }
+            });
+        });
+        modeLabels.forEach(function (label) {
+            var active = label.dataset.ownerModeLabel === mode;
+            label.classList.toggle('bg-gray-900', active);
+            label.classList.toggle('text-white', active);
+            label.classList.toggle('text-gray-700', !active);
+            label.classList.toggle('hover:bg-gray-50', !active);
+        });
+    }
+    form.querySelectorAll('input[name="owner_mode"]').forEach(function (radio) {
+        radio.addEventListener('change', function () { if (radio.checked) setOwnerMode(radio.value); });
+    });
+    var checkedMode = form.querySelector('input[name="owner_mode"]:checked');
+    setOwnerMode(checkedMode ? checkedMode.value : 'phone');
+
+    // Con la clase `hidden` y no el atributo: `.grid` ganaría a `[hidden]`
+    function showNewFields(show) {
+        if (newFields) newFields.classList.toggle('hidden', !show);
+    }
+    function hasNewOwnerData() {
+        return ['owner_name', 'owner_email'].some(function (id) {
+            var el = document.getElementById(id);
+            return el && (el.value.trim() || el.getAttribute('aria-invalid') === 'true');
+        });
+    }
+    // Sin consulta todavía, nombre y email esperan a saber si el propietario existe
+    if (!hasNewOwnerData()) showNewFields(false);
+
+    function box(tone, title, text) {
+        var tones = {
+            blue: 'rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-blue-900',
+            amber: 'rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-amber-900',
+            green: 'rounded-xl border border-green-200 bg-green-50 px-4 py-3 text-green-900',
+            red: 'rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-red-900'
+        };
+        lookupBox.className = tones[tone];
+        lookupBox.textContent = '';
+        var p = document.createElement('p');
+        p.className = 'text-sm font-semibold';
+        p.textContent = title;
+        lookupBox.appendChild(p);
+        if (text) {
+            var small = document.createElement('p');
+            small.className = 'text-xs mt-1';
+            small.textContent = text;
+            lookupBox.appendChild(small);
+        }
+        return lookupBox;
+    }
+    function hideBox() {
+        lookupBox.className = 'hidden';
+        lookupBox.textContent = '';
+    }
+    function clearChosen() {
+        clientIdHidden.value = '';
+        clientIdHidden.disabled = true;
+    }
+
+    function useOwner(data) {
+        clientIdHidden.value = data.in_company ? String(data.id) : '';
+        clientIdHidden.disabled = !data.in_company;
+        showNewFields(false);
+        var text = data.in_company ? data.phone : data.phone + ' · al guardar se añadirá también a ' + {{ company_name | tojson }};
+        var b = box('green', 'Propietario: ' + data.name, text);
+        var change = document.createElement('button');
+        change.type = 'button';
+        change.className = 'mt-2 text-sm font-medium text-green-800 underline underline-offset-2';
+        change.textContent = 'Cambiar teléfono';
+        change.addEventListener('click', function () {
+            clearChosen();
+            hideBox();
+            if (phoneNumber) { phoneNumber.value = ''; phoneNumber.focus(); }
+        });
+        b.appendChild(change);
+    }
+
+    var lastQuery = null;
+    function runLookup(force) {
+        if (!phoneNumber || phoneNumber.disabled) return;
+        var number = phoneNumber.value.trim();
+        if (!number) { hideBox(); clearChosen(); lastQuery = null; return; }
+        var params = new URLSearchParams({
+            phone_country_code: phoneCountry ? phoneCountry.value : '',
+            phone_number: number,
+            phone_country_code_other: phoneOther ? phoneOther.value : ''
+        });
+        var query = params.toString();
+        if (query === lastQuery && !force) return;
+        lastQuery = query;
+        fetch('/off-market/owner-lookup?' + query, { headers: { 'Accept': 'application/json' }, credentials: 'same-origin' })
+            .then(function (response) { return response.json(); })
+            .then(function (data) {
+                if (query !== lastQuery) return;
+                if (data.error) {
+                    clearChosen();
+                    box('red', data.error);
+                    return;
+                }
+                if (!data.found) {
+                    clearChosen();
+                    box('amber', 'No existe: rellena nombre y email', 'Se creará el propietario con el teléfono ' + (data.phone || number) + '.');
+                    showNewFields(true);
+                    return;
+                }
+                if (clientIdHidden.value && clientIdHidden.value === String(data.id)) {
+                    useOwner(data);
+                    return;
+                }
+                var companies = (data.companies || []).join(', ');
+                var b = box('blue', 'Ya existe: ' + data.name + (companies ? ' (' + companies + ')' : ''), data.phone);
+                var use = document.createElement('button');
+                use.type = 'button';
+                use.className = 'mt-3 inline-flex items-center justify-center rounded-xl bg-white border border-blue-300 px-3 py-2 text-sm font-medium text-blue-800 hover:bg-blue-100';
+                use.textContent = 'Usar este';
+                use.addEventListener('click', function () { useOwner(data); });
+                b.appendChild(use);
+                showNewFields(false);
+            })
+            .catch(function () {
+                box('red', 'No se pudo comprobar el teléfono', 'Puedes guardar igualmente: si ya existe, se reutiliza.');
+                showNewFields(true);
+            });
+    }
+    if (phoneNumber) {
+        phoneNumber.addEventListener('blur', function () { runLookup(false); });
+        phoneNumber.addEventListener('change', function () { runLookup(false); });
+        phoneNumber.addEventListener('input', function () { clearChosen(); });
+    }
+    if (phoneCountry) phoneCountry.addEventListener('change', function () { clearChosen(); runLookup(false); });
+    if (phoneOther) phoneOther.addEventListener('change', function () { clearChosen(); runLookup(false); });
+    // Repintado tras un error con un teléfono ya escrito: se vuelve a consultar
+    if (phoneNumber && phoneNumber.value.trim() && !phoneNumber.disabled) runLookup(true);
+
+    // --- Barra de secciones: marca la sección visible ---
+    var links = {};
+    form.ownerDocument.querySelectorAll('[data-section-link]').forEach(function (a) { links[a.dataset.sectionLink] = a; });
+    function markActive(key) {
+        Object.keys(links).forEach(function (k) {
+            var a = links[k];
+            var active = k === key;
+            if (active) a.setAttribute('aria-current', 'step'); else a.removeAttribute('aria-current');
+            if (a.classList.contains('border-red-200')) return;
+            a.classList.toggle('border-gray-900', active);
+            a.classList.toggle('text-gray-900', active);
+            a.classList.toggle('border-gray-200', !active);
+            a.classList.toggle('text-gray-600', !active);
+        });
+    }
+    if ('IntersectionObserver' in window) {
+        var observer = new IntersectionObserver(function (entries) {
+            entries.forEach(function (entry) {
+                if (entry.isIntersecting) markActive(entry.target.dataset.section);
+            });
+        }, { rootMargin: '-40% 0px -55% 0px' });
+        form.querySelectorAll('[data-section]').forEach(function (section) { observer.observe(section); });
+    }
+    markActive('inmueble');
+
+    // --- Tras un error: foco en el primer campo marcado ---
+    var firstError = form.querySelector('p[role="alert"]');
+    if (firstError) {
+        var wrap = firstError.parentElement;
+        var control = wrap.querySelector('[aria-invalid="true"]') ||
+            wrap.querySelector('input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled])');
+        if (control) {
+            control.focus({ preventScroll: true });
+            control.scrollIntoView({ block: 'center' });
+        }
+    } else {
+        var summary = document.getElementById('formErrors');
+        if (summary) summary.focus();
+    }
+})();
+</script>
+{% endblock %}

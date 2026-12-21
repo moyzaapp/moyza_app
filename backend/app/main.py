@@ -11,6 +11,9 @@ from app.db.session import engine
 from app.api.v1.router import api_router
 from app.web.routes import dashboard, clients, agents, auth, properties, reports, report_logs, ai_logs, visits, alerts, activity_logs, commercial_results, company, notifications
 from app.web.routes import property_review_audit
+from app.web.routes import off_market
+from app.web.routes import property_files
+from app.web.routes import property_sheet
 from app.web.middleware.auth import AuthMiddleware
 from app.web.middleware.flash import FlashMiddleware
 from app.web.middleware.activity import ActivityMiddleware
@@ -56,6 +59,12 @@ app.include_router(auth.router)
 # Antes que properties: /properties/seguimiento-nuevas no debe caer en /properties/{property_id}
 app.include_router(property_review_audit.router)
 app.include_router(properties.router)
+# Propiedades off-market, solo admin (PLAN_PROPIEDADES_OFF_MARKET.md §3.5)
+app.include_router(off_market.router)
+# Fotos y documentos de las off-market por rutas autenticadas (fase 3, §3.4)
+app.include_router(property_files.router)
+# Ficha comercial en PDF de las off-market, admin y agente (fase 4b, §3.6)
+app.include_router(property_sheet.router)
 app.include_router(visits.router)
 app.include_router(reports.router)
 app.include_router(report_logs.router)

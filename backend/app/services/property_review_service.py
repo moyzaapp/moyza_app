@@ -241,7 +241,8 @@ def new_property_url(prop, company_ids) -> str:
     return "/properties?" + urlencode({"tab": "other_company", "company_id": prop.company_id, "search": term})
 
 
-def notify_new_property_to_all(db: Session, prop, now: Optional[datetime] = None, actor=None) -> int:
+def notify_new_property_to_all(db: Session, prop, now: Optional[datetime] = None, actor=None,
+                               include_captador: bool = False, title: Optional[str] = None) -> int:
     """`property_new` a todos los agentes activos de las dos empresas salvo el captador (§C).
 
     Un aviso por propiedad y usuario (entidad `("property", id)`: la
@@ -251,11 +252,16 @@ def notify_new_property_to_all(db: Session, prop, now: Optional[datetime] = None
     no, su empresa principal. El título dice la empresa de la propiedad. Solo
     con `PROPERTY_NEW_NOTIFY_ENABLED` y la propiedad activa. Sin confirmar
     (`flush`). Devuelve cuántas notificaciones se crearon.
+
+    Alta off-market (PLAN_PROPIEDADES_OFF_MARKET.md D4, §3.3): no pasa por la
+    revisión, así que el captador no recibe el aviso de revisión y se le
+    incluye aquí (`include_captador=True`), con su propio `title`
+    («Inmueble off-market nuevo en …»). Por defecto, lo de siempre.
     """
     if not settings.PROPERTY_NEW_NOTIFY_ENABLED or prop is None or prop.status != PropertyStatus.ACTIVE:
         return 0
     now = now or datetime.utcnow()
-    captador_ids = {u.id for u in users_for_agent(db, prop.agent)}
+    captador_ids = set() if include_captador else {u.id for u in users_for_agent(db, prop.agent)}
     groups = {}
     for user, company_ids in active_agent_users(db):
         if user.id in captador_ids:
@@ -265,7 +271,7 @@ def notify_new_property_to_all(db: Session, prop, now: Optional[datetime] = None
     if not groups:
         return 0
     company_name = prop.company.name if prop.company is not None else "otra empresa"
-    title = f"Inmueble nuevo en {company_name} · {_title(prop)}"
+    title = title or f"Inmueble nuevo en {company_name} · {_title(prop)}"
     body = property_summary(prop) or None
     created = 0
     for (company_id, url), users in groups.items():

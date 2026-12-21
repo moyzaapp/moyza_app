@@ -1,0 +1,170 @@
+{% extends 'base.html' %}
+{% import "components/ui_macros.html" as ui %}
+
+{#
+  Propiedades Off-Market de la empresa activa (PLAN_PROPIEDADES_OFF_MARKET.md §3.5, fase 2).
+  Solo admin. Tarjetas = filtros (como en Propiedades): «En cartera» (Activa,
+  Reservada y Pausada) y «Sin fotos» (en cartera y sin ninguna foto). Sin
+  filtro, todas las no archivadas. Cada fila abre la ficha de siempre,
+  /properties/{id}, con el bloque off-market. Portada en miniatura (fase 3).
+  En móvil, lista de tarjetas (sm:hidden); desde sm, la tabla con scroll.
+#}
+
+{% block title %}Propiedades Off-Market{% endblock %}
+
+{% block content %}
+{% set status_tones = {'Activa': 'green', 'Reservada': 'blue', 'Pausada': 'amber', 'Vendida': 'red'} %}
+
+{# Portada en miniatura (fase 3) por la ruta autenticada; sin fotos, un hueco con el icono.
+   object-fit en línea: object-cover no está en el tailwind.css compilado en local #}
+{% macro cover_thumb(p, size_class) -%}
+{% set cover_id = covers.get(p.id) %}
+{% if cover_id %}
+<img src="/properties/{{ p.id }}/files/{{ cover_id }}?size=thumb" alt="" loading="lazy" decoding="async"
+     class="{{ size_class }} rounded-lg bg-gray-100 shrink-0" style="object-fit: cover;">
+{% else %}
+<span class="{{ size_class }} rounded-lg bg-gray-100 text-gray-400 flex items-center justify-center shrink-0" title="Sin fotos">
+    <svg class="w-5 h-5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="m2.25 15.75 5.159-5.159a2.25 2.25 0 0 1 3.182 0l5.159 5.159m-1.5-1.5 1.409-1.409a2.25 2.25 0 0 1 3.182 0l2.909 2.909m-18 3.75h16.5a1.5 1.5 0 0 0 1.5-1.5V6a1.5 1.5 0 0 0-1.5-1.5H3.75A1.5 1.5 0 0 0 2.25 6v12a1.5 1.5 0 0 0 1.5 1.5Zm10.5-11.25h.008v.008h-.008V8.25Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Z"/></svg>
+</span>
+{% endif %}
+{%- endmacro %}
+
+<div class="max-w-7xl mx-auto space-y-6">
+
+    {% call ui.page_header("Propiedades Off-Market", "Inmuebles que no están en el CRM · " ~ company_name) %}
+        {% call ui.button("Nueva propiedad", "primary", href="/off-market/new", full_mobile=True) %}
+        <svg class="w-5 h-5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15"/></svg>
+        {% endcall %}
+    {% endcall %}
+
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        {% call ui.kpi_card("En cartera", portfolio_count, tone="green", hint="Activas, reservadas y pausadas",
+                            href=("/off-market" if filtro == "cartera" else "/off-market?filtro=cartera"), active=(filtro == "cartera")) %}
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75 11.25 15 15 9.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z"/></svg>
+        {% endcall %}
+        {% call ui.kpi_card("Sin fotos", no_photos_count, tone=("amber" if no_photos_count else "gray"), hint="En cartera y sin ninguna foto",
+                            href=("/off-market" if filtro == "sin_fotos" else "/off-market?filtro=sin_fotos"), active=(filtro == "sin_fotos")) %}
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="m2.25 15.75 5.159-5.159a2.25 2.25 0 0 1 3.182 0l5.159 5.159m-1.5-1.5 1.409-1.409a2.25 2.25 0 0 1 3.182 0l2.909 2.909m-18 3.75h16.5a1.5 1.5 0 0 0 1.5-1.5V6a1.5 1.5 0 0 0-1.5-1.5H3.75A1.5 1.5 0 0 0 2.25 6v12a1.5 1.5 0 0 0 1.5 1.5Zm10.5-11.25h.008v.008h-.008V8.25Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Z"/></svg>
+        {% endcall %}
+    </div>
+
+    <section class="bg-white rounded-2xl border border-gray-200 overflow-hidden" aria-label="Listado de propiedades off-market">
+
+        <div class="p-4 border-b border-gray-200 space-y-3">
+            <form method="GET" action="/off-market" class="flex items-center gap-3" role="search">
+                {% if filtro %}<input type="hidden" name="filtro" value="{{ filtro }}">{% endif %}
+                <label for="offMarketSearch" class="sr-only">Buscar propiedades off-market</label>
+                <div class="relative flex-1">
+                    <svg class="w-5 h-5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z"/></svg>
+                    <input type="search" id="offMarketSearch" name="search" value="{{ search }}"
+                           placeholder="Referencia, dirección, población o propietario"
+                           class="{{ ui.input_class }} pl-10">
+                </div>
+                {{ ui.button("Buscar", "secondary", type="submit") }}
+            </form>
+            <div class="flex flex-wrap items-center gap-2 text-sm">
+                <span class="text-gray-500">Mostrando:</span>
+                <span class="rounded-lg bg-gray-100 text-gray-700 text-xs font-medium px-2.5 py-1">
+                    {{ {'': 'Todas', 'cartera': 'En cartera', 'sin_fotos': 'Sin fotos'}[filtro] }}{% if search %} · «{{ search }}»{% endif %} · {{ properties | length }}
+                </span>
+                {% if filtro or search %}<a href="/off-market" class="text-sm font-medium text-blue-600 hover:text-blue-700 hover:underline underline-offset-2">Limpiar</a>{% endif %}
+            </div>
+        </div>
+
+        {% if properties %}
+
+        {# Móvil: tarjetas (la tabla de nueve columnas obligaría a desplazarse en horizontal) #}
+        <ul class="sm:hidden divide-y divide-gray-100">
+            {% for p in properties %}
+            {% set photos = photo_counts.get(p.id, 0) %}
+            <li>
+                <a href="/properties/{{ p.id }}" class="flex gap-3 px-4 py-3 hover:bg-gray-50">
+                    {{ cover_thumb(p, "w-16 h-16") }}
+                    <div class="min-w-0 flex-1">
+                    <div class="flex items-start justify-between gap-3">
+                        <div class="min-w-0">
+                            <p class="text-sm font-semibold text-gray-900">Ref. {{ p.title }}</p>
+                            <p class="text-xs text-gray-500 truncate">{{ p.property_type or '-' }} · {{ [p.city, p.zona] | select | join(' · ') or '-' }}</p>
+                        </div>
+                        {{ ui.badge(p.status or '-', status_tones.get(p.status, 'gray'), dot=True, extra="whitespace-nowrap shrink-0") }}
+                    </div>
+                    <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-500">
+                        <span class="text-sm font-bold text-gray-900 tabular-nums">{{ p.price | eur }}</span>
+                        {% if p.num_dormitorios is not none %}<span>{{ p.num_dormitorios }} dorm.</span>{% endif %}
+                        {% if p.m2_construidos is not none %}<span>{{ p.m2_construidos | int }} m²</span>{% endif %}
+                        <span>{{ photos }} {{ 'foto' if photos == 1 else 'fotos' }}</span>
+                        <span>{{ p.agent.name if p.agent else 'Sin agente' }}</span>
+                    </div>
+                    </div>
+                </a>
+            </li>
+            {% endfor %}
+        </ul>
+
+        <div class="hidden sm:block overflow-x-auto">
+            <table class="w-full min-w-[960px] text-sm">
+                <thead class="bg-gray-50 border-b border-gray-200">
+                    <tr>
+                        <th scope="col" class="text-left px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Referencia</th>
+                        <th scope="col" class="text-left px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Tipo</th>
+                        <th scope="col" class="text-left px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Población · zona</th>
+                        <th scope="col" class="text-right px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Precio</th>
+                        <th scope="col" class="text-right px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Dorm. / m²</th>
+                        <th scope="col" class="text-left px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Agente</th>
+                        <th scope="col" class="text-right px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Fotos</th>
+                        <th scope="col" class="text-left px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Alta</th>
+                        <th scope="col" class="text-center px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Estado</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-gray-100">
+                    {% for p in properties %}
+                    {% set photos = photo_counts.get(p.id, 0) %}
+                    <tr class="hover:bg-gray-50 transition-colors cursor-pointer" data-href="/properties/{{ p.id }}">
+                        <td class="px-4 py-3 whitespace-nowrap">
+                            <div class="flex items-center gap-3">
+                                {{ cover_thumb(p, "w-16 h-12") }}
+                                <div class="min-w-0">
+                                    <a href="/properties/{{ p.id }}" class="font-medium text-gray-900 hover:text-blue-600">{{ p.title }}</a>
+                                    <p class="text-xs text-gray-500 max-w-xs truncate">{{ (p.address | street) or '-' }}</p>
+                                </div>
+                            </div>
+                        </td>
+                        <td class="px-4 py-3 text-gray-700">{{ p.property_type or '-' }}{% if p.business_type %}<span class="block text-xs text-gray-500">{{ p.business_type }}</span>{% endif %}</td>
+                        <td class="px-4 py-3 text-gray-700">{{ [p.city, p.zona] | select | join(' · ') or '-' }}</td>
+                        <td class="px-4 py-3 text-right tabular-nums text-gray-900 whitespace-nowrap">{{ p.price | eur }}</td>
+                        <td class="px-4 py-3 text-right tabular-nums text-gray-700 whitespace-nowrap">
+                            {{ p.num_dormitorios if p.num_dormitorios is not none else '-' }} / {{ (p.m2_construidos | int ~ ' m²') if p.m2_construidos is not none else '-' }}
+                        </td>
+                        <td class="px-4 py-3 text-gray-700">{{ p.agent.name if p.agent else 'Sin agente' }}</td>
+                        <td class="px-4 py-3 text-right tabular-nums {{ 'text-amber-600' if not photos else 'text-gray-700' }}">{{ photos }}</td>
+                        <td class="px-4 py-3 text-gray-700 whitespace-nowrap">{{ p.fecha_alta.strftime('%d/%m/%Y') if p.fecha_alta else '-' }}</td>
+                        <td class="px-4 py-3 text-center">{{ ui.badge(p.status or '-', status_tones.get(p.status, 'gray'), dot=True, extra="whitespace-nowrap") }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+
+        {% elif search or filtro %}
+        {% call ui.empty_state("No hay propiedades off-market con estos filtros", hint="Prueba con otra búsqueda o quita el filtro.") %}
+            {{ ui.button("Limpiar", "secondary", href="/off-market") }}
+        {% endcall %}
+        {% else %}
+        {% call ui.empty_state("Aún no hay propiedades off-market en " ~ company_name, hint="Da de alta un inmueble que no está en el CRM: tendrá su referencia interna y aparecerá en Propiedades.") %}
+            {{ ui.button("Nueva propiedad", "primary", href="/off-market/new") }}
+        {% endcall %}
+        {% endif %}
+
+    </section>
+</div>
+
+<script>
+    // Toda la fila abre la ficha (el enlace de la referencia sigue siendo el control accesible)
+    document.querySelectorAll('tr[data-href]').forEach(function (row) {
+        row.addEventListener('click', function (event) {
+            if (event.target.closest('a, button')) return;
+            window.location.href = row.dataset.href;
+        });
+    });
+</script>
+{% endblock %}
