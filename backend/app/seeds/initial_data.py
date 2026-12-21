@@ -1,5 +1,7 @@
 from sqlalchemy.orm import Session
 
+from app.core.constants import CompanyCode
+from app.models.company import Company
 from app.models.role import Role
 from app.models.permission import Permission
 from app.models.user import User
@@ -107,6 +109,22 @@ def seed_initial_data(db: Session):
         )
 
         db.add(admin_user)
+
+    db.commit()
+
+    # =========================
+    # COMPANIES: prefijo de la referencia off-market
+    # =========================
+    # Las empresas las crea la migración r1s2t3u4v5w6; aquí solo se completa
+    # el dígito de la referencia off-market si falta
+    # (PLAN_PROPIEDADES_OFF_MARKET.md §3.1). No pisa un valor ya puesto.
+
+    for code, prefix in CompanyCode.REF_PREFIXES.items():
+
+        company = db.query(Company).filter(Company.code == code).first()
+
+        if company and company.ref_prefix is None:
+            company.ref_prefix = prefix
 
     db.commit()
 

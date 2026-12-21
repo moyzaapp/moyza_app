@@ -8,7 +8,7 @@ from starlette.background import BackgroundTask
 from app.core.security import decode_token
 from app.db.session import SessionLocal
 from app.models.user_activity_log import UserActivityLog
-from app.services.activity_log_view import SKIP_LOG_PATHS
+from app.services.activity_log_view import skip_log
 
 logger = logging.getLogger(__name__)
 
@@ -22,7 +22,8 @@ class ActivityMiddleware(BaseHTTPMiddleware):
 
         # Estáticos y sondeos automáticos del navegador (contadores de avisos,
         # favicon): no son actividad de nadie y llenaban un tercio del registro.
-        if any(path.startswith(p) for p in SKIP_PREFIXES) or path in SKIP_LOG_PATHS:
+        # También cada foto/miniatura de una off-market (activity_log_view.skip_log).
+        if any(path.startswith(p) for p in SKIP_PREFIXES) or skip_log(request.method, path):
             return await call_next(request)
 
         start = time.monotonic()

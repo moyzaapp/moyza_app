@@ -20,6 +20,7 @@ from app.core import geo
 from app.core.constants import AlertStatus
 from app.core.constants import PhoneCountryCodes
 from app.core.constants import PropertyInteractionType
+from app.core.constants import PropertySource
 from app.core.constants import PropertyStatus
 from app.core.constants import ReportType
 from app.core.phone import PHONE_ERROR_MESSAGE, PhoneValidationError, phone_from_form, split_phone
@@ -233,6 +234,8 @@ def _readonly_property_rows(query, search: str, include_address: bool = True) ->
             Property.public_url,
             Property.referencia,
             Property.estado_inmueble,
+            # Badge «Off-market» (PLAN_PROPIEDADES_OFF_MARKET.md D5, D6)
+            Property.source,
         )
         .order_by(Property.price.desc().nullslast(), Property.title.asc())
         .all()
@@ -243,6 +246,7 @@ def _readonly_property_rows(query, search: str, include_address: bool = True) ->
         data["public_url"] = (data.get("public_url") or "").strip() or None
         estado = data.pop("estado_inmueble", None)
         data["is_available"] = (estado or "").strip().lower() != Property.NOT_AVAILABLE_STATE
+        data["is_off_market"] = data.pop("source", None) == PropertySource.OFF_MARKET
         result.append(data)
     return result
 
@@ -387,8 +391,10 @@ async def properties_page(
     # 'revision' (propiedades nuevas por revisar, PLAN_REVISION_PROPIEDADES_NUEVAS.md §4.4-4) |
     # 'sin_agente' (solo admin: el ETL dejó la propiedad sin captador porque
     # el del CRM no está en su diccionario, PLAN_PROPIEDAD_SIN_AGENTE_ETL.md §4;
-    # para un agente es un filtro desconocido y cae en toda la cartera).
-    allowed_filters = ("activas", "no_disponible", "revision")
+    # para un agente es un filtro desconocido y cae en toda la cartera) |
+    # 'off_market' (altas de la sección Off-Market, admin y agente;
+    # PLAN_PROPIEDADES_OFF_MARKET.md D17).
+    allowed_filters = ("activas", "no_disponible", "revision", "off_market")
     if admin_view:
         allowed_filters += ("sin_agente",)
     filtro = filtro if filtro in allowed_filters else ""
@@ -529,6 +535,10 @@ async def properties_page(
     # Sin agente (solo admin): no archivadas de la empresa activa sin captador,
     # en cualquier estado
     no_agent_count = base_query.filter(Property.agent_id.is_(None)).count() if admin_view else 0
+    # Off-market (D17): no archivadas, en cualquier estado, como «Sin agente».
+    # El agente, las suyas (base_query ya va por su captador)
+    is_off_market = Property.source == PropertySource.OFF_MARKET
+    off_market_count = base_query.filter(is_off_market).count()
 
     search = (request.query_params.get("search") or "").strip()
 
@@ -544,6 +554,8 @@ async def properties_page(
         filtered_query = filtered_query.filter(in_review)
     elif filtro == "sin_agente":
         filtered_query = filtered_query.filter(Property.agent_id.is_(None))
+    elif filtro == "off_market":
+        filtered_query = filtered_query.filter(is_off_market)
 
     if search:
         pattern = f"%{search}%"
@@ -668,6 +680,7 @@ async def properties_page(
             "not_available_count": not_available_count,
             "review_count": review_count,
             "no_agent_count": no_agent_count,
+            "off_market_count": off_market_count,
             "filtro": filtro,
             "search": search,
             "can_create": can_create,
@@ -821,6 +834,19 @@ async def update_property(
     if not property:
         response = RedirectResponse(url="/properties", status_code=302)
         set_flash(response, "error", "Propiedad no encontrada")
+        return response
+
+    # Una off-market solo la edita el admin y con su formulario completo
+    # (PLAN_PROPIEDADES_OFF_MARKET.md D5): este modal no conoce sus campos y
+    # reescribiría `title`, que es su referencia interna
+    if property.is_off_market:
+        admin_user = is_admin(request.state.user)
+        response = RedirectResponse(
+            url=f"/off-market/{property_id}/edit" if admin_user else f"/properties/{property_id}",
+            status_code=302,
+        )
+        set_flash(response, "error", "Las propiedades off-market se editan desde Off-Market"
+                  if admin_user else "Solo el administrador puede editar una propiedad off-market")
         return response
 
     company = property.company
@@ -1028,6 +1054,11 @@ async def property_detail(
         .order_by(PropertyChangeLog.created_at.desc())
         .all()
     )
+    # Off-market: los cambios de honorarios, exclusiva y notas internas llevan sus
+    # valores y son solo del admin (PLAN_PROPIEDADES_OFF_MARKET.md D8)
+    if property_item.is_off_market and not is_admin(request.state.user):
+        from app.services.off_market_service import ADMIN_ONLY_DETAIL_FIELDS
+        change_log = [log for log in change_log if log.field_name not in ADMIN_ONLY_DETAIL_FIELDS]
 
     # Todas las visitas a la propiedad, también las registradas por otra
     # empresa (solo lectura, PLAN_VISITAS_OTRA_EMPRESA.md §5)
@@ -1072,6 +1103,11 @@ async def property_detail(
     else:
         matches_count = 0
 
+    off_market = (
+        _off_market_block(property_item, admin_view, getattr(request.state, "flash_messages", None))
+        if property_item.is_off_market else None
+    )
+
     return templates.TemplateResponse(
         request=request,
         name="properties/detail.html",
@@ -1100,8 +1136,92 @@ async def property_detail(
             "review_actions": review_actions,
             "review_comment_max": property_review_service.COMMENT_MAX,
             "matches_count": matches_count,
+            "off_market": off_market,
         }
     )
+
+
+def _off_market_block(prop, admin_view: bool, flash_messages=None) -> dict:
+    """Bloque «Off-market» de la ficha (PLAN_PROPIEDADES_OFF_MARKET.md §3.5, D8, D9, D12).
+
+    `extras`: [(etiqueta, valor)] de los datos extra con valor (todos los roles).
+    `mandate`: el encargo (honorarios, exclusiva) y `internal_notes`, solo para el
+    admin (D8); para un agente quedan vacíos y la plantilla no los pinta.
+    Fotos y documentos (fase 3): `photos` en el orden de la galería, `cover`
+    (la portada), `documents` (solo admin; `show_documents`), los límites para los textos y el JS, y los
+    flashes de las acciones sobre archivos (`web/routes/property_files.py`),
+    que el bloque pinta junto a las fotos o los documentos.
+    """
+    from app.core.constants import EnergyRating, ExteriorKind, FurnishedState, PropertyOrientation
+    from app.core.fees import fees_display
+    from app.core.numbers import format_es_decimal
+    from app.services import property_files_storage as files_storage
+
+    detail = prop.details
+
+    def yes_no(value):
+        return None if value is None else ("Sí" if value else "No")
+
+    def amount(value, unit):
+        return None if value is None else f"{format_es_decimal(value, pad=True)} {unit}"
+
+    extras, mandate, internal_notes = [], [], None
+    if detail is not None:
+        extras = [
+            ("Año de construcción", detail.year_built),
+            ("Orientación", PropertyOrientation.label(detail.orientation) if detail.orientation else None),
+            ("Calefacción", detail.heating),
+            ("Aire acondicionado", yes_no(detail.has_air_conditioning)),
+            ("Amueblado", FurnishedState.label(detail.furnished) if detail.furnished else None),
+            ("Exterior / interior", ExteriorKind.label(detail.exterior) if detail.exterior else None),
+            ("Piscina", yes_no(detail.has_pool)),
+            ("Jardín", yes_no(detail.has_garden)),
+            ("Trastero", yes_no(detail.has_storage)),
+            ("Comunidad", amount(detail.community_fee, "€/mes")),
+            ("IBI", amount(detail.ibi, "€/año")),
+            ("Certificado energético", EnergyRating.label(detail.energy_rating) if detail.energy_rating else None),
+        ]
+        extras = [(label, value) for label, value in extras if value not in (None, "")]
+        if admin_view:
+            exclusive = yes_no(detail.exclusive)
+            if detail.exclusive and detail.exclusive_months:
+                months = detail.exclusive_months
+                exclusive = f"Sí · {months} {'mes' if months == 1 else 'meses'}"
+            mandate = [
+                ("Honorarios", fees_display(detail.fees)),
+                ("Exclusiva", exclusive),
+            ]
+            mandate = [(label, value) for label, value in mandate if value]
+            internal_notes = detail.internal_notes
+    photos = prop.photos
+    cover = prop.cover_photo
+    flashes = {"off-market-photos": [], "off-market-documents": []}
+    for message in flash_messages or []:
+        if isinstance(message, dict) and message.get("target") in flashes:
+            flashes[message["target"]].append(message)
+    return {
+        "reference": prop.off_market_ref or prop.title,
+        "extras": extras,
+        "mandate": mandate,
+        "internal_notes": internal_notes,
+        "edit_url": f"/off-market/{prop.id}/edit" if admin_view else None,
+        "can_manage_files": admin_view,
+        "files_url": f"/properties/{prop.id}/files",
+        # Ficha comercial en PDF (fase 4b, web/routes/property_sheet.py): admin y agente
+        "sheet_url": f"/properties/{prop.id}/sheet.pdf",
+        "photos": photos,
+        "cover": cover,
+        # Documentos solo para el admin por ahora (decisión del usuario 2026-12-18),
+        # como el encargo: la plantilla no pinta el bloque si `show_documents` es False
+        "show_documents": admin_view,
+        "documents": prop.documents if admin_view else [],
+        "max_photos": files_storage.MAX_PHOTOS_PER_PROPERTY,
+        "max_documents": files_storage.MAX_DOCUMENTS_PER_PROPERTY,
+        "max_per_upload": files_storage.MAX_FILES_PER_UPLOAD,
+        "max_mb": files_storage.MAX_FILE_BYTES // (1024 * 1024),
+        "photo_flashes": flashes["off-market-photos"],
+        "document_flashes": flashes["off-market-documents"],
+    }
 
 
 # ---------------------------------------------------------------------------

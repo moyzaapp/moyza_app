@@ -10,6 +10,7 @@ from sqlalchemy import Numeric
 from sqlalchemy import Date
 from sqlalchemy import DateTime
 from sqlalchemy import Boolean
+from sqlalchemy import Index
 from sqlalchemy import func
 from sqlalchemy import or_
 
@@ -17,6 +18,8 @@ from sqlalchemy.orm import relationship
 
 from app.core import geo
 from app.core.address import street_only
+from app.core.constants import PropertyFileKind
+from app.core.constants import PropertySource
 from app.core.constants import PropertyStatus
 from app.db.base import Base
 
@@ -24,6 +27,12 @@ from app.db.base import Base
 class Property(Base):
 
     __tablename__ = "properties"
+    __table_args__ = (
+        # Listado y tarjeta «Off-market» (PLAN_PROPIEDADES_OFF_MARKET.md §3.2)
+        Index("ix_properties_company_source", "company_id", "source"),
+        # Referencia interna única por empresa (NULL en las del CRM)
+        Index("uq_properties_company_off_market_ref", "company_id", "off_market_ref", unique=True),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
 
@@ -44,6 +53,17 @@ class Property(Base):
     public_url = Column(String(500), nullable=True)
 
     title = Column(String, nullable=False) # referencia
+
+    # Origen (PLAN_PROPIEDADES_OFF_MARKET.md D1): `PropertySource.CRM` (ETL o
+    # formulario de siempre) u `OFF_MARKET` (sección Off-Market del admin).
+    source = Column(String(12), nullable=False, default=PropertySource.CRM,
+                    server_default=PropertySource.CRM)
+
+    # Referencia interna de una off-market (§3.1): cinco dígitos, el prefijo de
+    # la empresa (`companies.ref_prefix`) y una secuencia de 4 («10001»). Se
+    # copia en `title` para que todo lo que pinta la referencia siga igual;
+    # `referencia` queda NULL. Única por empresa. NULL en las del CRM.
+    off_market_ref = Column(String(12), nullable=True)
 
     address = Column(String) #direccion
 
@@ -179,6 +199,47 @@ class Property(Base):
         uselist=False,
         passive_deletes=True,
     )
+
+    # Off-market (PLAN_PROPIEDADES_OFF_MARKET.md §3.2): datos extra y encargo
+    # (1:1) y fotos/documentos. Solo las tiene una propiedad off-market; la
+    # base borra las filas con la propiedad (ON DELETE CASCADE).
+    details = relationship(
+        "PropertyOffMarketDetail",
+        back_populates="property",
+        uselist=False,
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+    files = relationship(
+        "PropertyFile",
+        back_populates="property",
+        order_by="(PropertyFile.kind, PropertyFile.position, PropertyFile.id)",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+    @property
+    def is_off_market(self) -> bool:
+        return self.source == PropertySource.OFF_MARKET
+
+    # Fotos (en el orden de la galería) y documentos, filtrados de `files`
+    # para que lo recién añadido en la sesión se vea sin recargar
+    @property
+    def photos(self) -> list:
+        return sorted((f for f in self.files if f.kind == PropertyFileKind.PHOTO),
+                      key=lambda f: (f.position or 0, f.id or 0))
+
+    @property
+    def documents(self) -> list:
+        return sorted((f for f in self.files if f.kind == PropertyFileKind.DOCUMENT),
+                      key=lambda f: (f.created_at is None, f.created_at, f.id or 0))
+
+    @property
+    def cover_photo(self):
+        """La portada; si ninguna lo es, la primera foto; sin fotos, None."""
+        photos = self.photos
+        return next((f for f in photos if f.is_cover), photos[0] if photos else None)
 
     # -----------------------------------------------------------------
     # Disponibilidad: una propiedad es "No disponible" cuando su

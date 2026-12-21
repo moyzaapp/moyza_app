@@ -1,0 +1,16 @@
+{#
+  Sugerencias del campo «Tipo de inmueble» (texto libre con <datalist>). La
+  comparten la propiedad externa de una visita y la hoja de captación. Uso:
+      {% from "components/property_type_datalist.html" import property_type_datalist %}
+      {{ ui.field("property_type", "Tipo de inmueble", attrs='list="propertyTypeOptions"') }}
+      {{ property_type_datalist("propertyTypeOptions") }}
+#}
+{% set property_type_options = ["Piso", "Casa", "Chalet", "Ático", "Dúplex", "Local", "Nave", "Oficina", "Garaje", "Terreno"] %}
+
+{% macro property_type_datalist(id) -%}
+<datalist id="{{ id }}">
+    {% for option in property_type_options %}
+    <option value="{{ option }}"></option>
+    {% endfor %}
+</datalist>
+{%- endmacro %}

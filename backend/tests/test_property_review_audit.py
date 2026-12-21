@@ -439,3 +439,20 @@ def test_listado_de_propiedades_enlaza_al_seguimiento(ctx):
                                            phone_country_code=None, phone_number=None,
                                            phone_country_code_other=None, db=ctx.db))
     assert 'href="/properties/seguimiento-nuevas"' not in response.body.decode()
+
+
+def test_off_market_sin_revision_explica_que_si_se_aviso_y_cruzo():
+    """Una alta off-market queda `skipped` a propósito (PLAN_PROPIEDADES_OFF_MARKET.md D4):
+    el seguimiento no debe decir que existía antes del despliegue ni que nadie fue avisado."""
+    review = SimpleNamespace(status=RS.SKIPPED, fixed_at=None, notified_at=None, created_at=NOW)
+    prop = SimpleNamespace(is_off_market=True, market_entry_date=NOW - timedelta(days=400), status="Activa")
+    facts = audit._review_facts(review, prop, NOW)
+    assert facts["skipped_why"].startswith("Alta off-market") and facts["cross_ran"] is True
+    notes = audit._diagnosis(review, prop, [], [{"alert": SimpleNamespace(id=1)}], [], [], facts)
+    assert notes == [facts["skipped_why"]]
+    # Una del CRM sigue igual
+    crm = SimpleNamespace(is_off_market=False, market_entry_date=NOW, status="Activa")
+    facts = audit._review_facts(review, crm, NOW)
+    assert "despliegue" in facts["skipped_why"]
+    notes = audit._diagnosis(review, crm, [], [{"alert": SimpleNamespace(id=1)}], [], [], facts)
+    assert any("nadie fue avisado" in n for n in notes)

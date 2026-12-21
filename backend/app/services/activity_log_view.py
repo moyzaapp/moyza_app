@@ -56,13 +56,29 @@ _NOISE_EXACT = (
     "/alerts/search-buyers",
     "/alerts/search-properties",
 )
-_NOISE_LIKE = ("/api/ai-logs%", "/alerts/%/mark-read", "/notifications/%/open", "/api/v1/health%")
+_NOISE_LIKE = ("/off-market/owner-lookup%", "/api/ai-logs%", "/alerts/%/mark-read", "/notifications/%/open", "/api/v1/health%")
+
+# Fotos y documentos de una off-market (PLAN_PROPIEDADES_OFF_MARKET.md fase 3):
+# cada miniatura de la ficha y del listado es un GET a esta ruta. No se guardan
+# (ActivityMiddleware, `skip_log`) y, si hubiera alguno antiguo, cuenta como
+# petición automática. Solo el GET: las acciones (POST …/files/{id}/delete,
+# …/cover) sí son actividad. No va en `_NOISE_LIKE` porque un LIKE no
+# distingue «…/files/12» de «…/files/12/delete».
+_FILE_VIEW = re.compile(r"/properties/\d+/files/\d+")
+
+
+def skip_log(method: str, path: str) -> bool:
+    """True si la petición no se guarda en el registro de actividad."""
+    if path in SKIP_LOG_PATHS:
+        return True
+    return (method or "").upper() == "GET" and bool(_FILE_VIEW.fullmatch(path or ""))
 
 # Módulos (nombres del menú) y los prefijos de ruta que les corresponden
 MODULES = {
     "inicio": ("Inicio", ("/dashboard",)),
     "compradores": ("Compradores", ("/alerts", "/buyers")),
     "propiedades": ("Propiedades", ("/properties",)),
+    "off_market": ("Propiedades Off-Market", ("/off-market",)),
     "clientes": ("Clientes", ("/clients",)),
     "visitas": ("Visitas", ("/visits", "/api/v1/visits")),
     "agentes": ("Agentes", ("/agents",)),
@@ -141,6 +157,30 @@ _RULES = [
     # Compradores compatibles (PLAN_COMPRADORES_COMPATIBLES_PROPIEDAD_NUEVA.md §4.5)
     ("GET", r"/properties/(\d+)/matches", "Propiedades", "Abrió los compradores compatibles de una propiedad"),
 
+    # Propiedades off-market, solo admin (PLAN_PROPIEDADES_OFF_MARKET.md §3.5). El
+    # alta correcta guarda "/off-market/new/{id}" (routes/off_market.py) para
+    # enseñar la propiedad creada; la rechazada queda como "/off-market/new"
+    ("GET", r"/off-market", "Propiedades Off-Market", "Abrió el listado de propiedades off-market"),
+    ("GET", r"/off-market/new", "Propiedades Off-Market", "Abrió el alta de una propiedad off-market"),
+    ("POST", r"/off-market/new/(\d+)", "Propiedades Off-Market", "Creó una propiedad off-market"),
+    ("POST", r"/off-market/new", "Propiedades Off-Market", "Intentó crear una propiedad off-market"),
+    ("GET", r"/off-market/(\d+)/edit", "Propiedades Off-Market", "Abrió una propiedad off-market para editarla"),
+    ("POST", r"/off-market/(\d+)/edit", "Propiedades Off-Market", "Editó una propiedad off-market"),
+    # Fotos y documentos (fase 3, web/routes/property_files.py). La subida correcta
+    # guarda "/properties/{id}/files/photos|documents" y el borrado
+    # "/properties/{id}/photos|documents/{file_id}/delete"; la subida sin ningún
+    # archivo guardado queda con la ruta de siempre
+    ("POST", r"/properties/(\d+)/files/photos", "Propiedades Off-Market", "Subió fotos a una propiedad off-market"),
+    ("POST", r"/properties/(\d+)/files/documents", "Propiedades Off-Market", "Subió documentos a una propiedad off-market"),
+    ("POST", r"/properties/(\d+)/files", "Propiedades Off-Market", "Intentó subir archivos a una propiedad off-market"),
+    ("POST", r"/properties/(\d+)/photos/\d+/delete", "Propiedades Off-Market", "Borró una foto de una propiedad off-market"),
+    ("POST", r"/properties/(\d+)/documents/\d+/delete", "Propiedades Off-Market", "Borró un documento de una propiedad off-market"),
+    ("POST", r"/properties/(\d+)/files/\d+/delete", "Propiedades Off-Market", "Intentó borrar un archivo de una propiedad off-market"),
+    ("POST", r"/properties/(\d+)/files/\d+/cover", "Propiedades Off-Market", "Cambió la portada de una propiedad off-market"),
+    ("POST", r"/properties/(\d+)/files/reorder", "Propiedades Off-Market", "Reordenó las fotos de una propiedad off-market"),
+    # Ficha comercial en PDF (fase 4b, web/routes/property_sheet.py), admin y agente
+    ("GET", r"/properties/(\d+)/sheet\.pdf", "Propiedades Off-Market", "Descargó la ficha PDF de una propiedad off-market"),
+
     ("GET", r"/clients", "Clientes", "Abrió el listado de clientes"),
     ("POST", r"/clients/create", "Clientes", "Creó un cliente"),
     ("POST", r"/clients/update", "Clientes", "Editó un cliente"),
@@ -216,6 +256,8 @@ _DETAIL_LINKS = (
     (re.compile(r"/alerts/(\d+)"), "/alerts/{}"),
     (re.compile(r"/buyers/(\d+)"), "/buyers/{}"),
     (re.compile(r"/properties/(\d+)"), "/properties/{}"),
+    (re.compile(r"/off-market/(\d+)/edit"), "/properties/{}"),
+    (re.compile(r"/properties/(\d+)/sheet\.pdf"), "/properties/{}"),
 )
 
 
@@ -262,7 +304,7 @@ def describe(method: str, path: str, status_code=None) -> dict:
         return {"module": "Sesión", "label": "Inició sesión" if ok else "Intento de acceso fallido",
                 "kind": "session", "detail": None, "href": None}
 
-    if _is_noise(path):
+    if _is_noise(path) or (method == "GET" and _FILE_VIEW.fullmatch(path)):
         return {"module": _module_for(path), "label": "Petición automática",
                 "kind": "tech", "detail": None, "href": None}
 

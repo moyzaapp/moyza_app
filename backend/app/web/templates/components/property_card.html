@@ -53,9 +53,12 @@
 
         {# "No disponible": en el inventario pero sin publicar; se sugiere igual y se avisa #}
         {% set unavailable = prop.is_available is defined and not prop.is_available %}
-        {% if current or active_company_id is not none or unavailable %}
+        {# Off-market (PLAN_PROPIEDADES_OFF_MARKET.md D5): etiqueta también en las sugerencias #}
+        {% set off_market = prop.is_off_market is defined and prop.is_off_market %}
+        {% if current or active_company_id is not none or unavailable or off_market %}
         <p class="flex flex-wrap items-center gap-2">
             {% if active_company_id is not none %}{{ ui.company_badge(prop.company) }}{% endif %}
+            {% if off_market %}{{ ui.badge("Off-market", "blue") }}{% endif %}
             {% if current %}{{ ui.badge("En su lista", "blue", dot=True) }}{% endif %}
             {% if unavailable %}{{ ui.badge("No disponible", "amber", dot=True) }}{% endif %}
         </p>

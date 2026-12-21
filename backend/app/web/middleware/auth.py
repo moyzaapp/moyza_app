@@ -1,5 +1,8 @@
+import posixpath
+
 from starlette.middleware.base import BaseHTTPMiddleware
 
+from fastapi.responses import PlainTextResponse
 from fastapi.responses import RedirectResponse
 
 from sqlalchemy.orm import Session
@@ -26,12 +29,41 @@ PUBLIC_PREFIXES = [
     "/storage"
 ]
 
+# Dentro de /storage, carpetas que nunca se sirven en abierto: las fotos y
+# documentos de las propiedades off-market (PLAN_PROPIEDADES_OFF_MARKET.md
+# D12, §3.4) se descargan solo por sus rutas autenticadas
+# (web/routes/property_files.py), que comprueban quién puede verlas.
+# Copiado de la rama de captaciones, que añade "/storage/acquisitions" a esta
+# misma lista: al mezclarla quedan las dos.
+PRIVATE_STORAGE_PREFIXES = [
+    "/storage/off_market"
+]
+
+
+def is_private_storage(path: str) -> bool:
+    """True si la ruta cae en una carpeta privada de /storage.
+
+    Se normaliza antes de comparar: StaticFiles resuelve "//" y ".." dentro de
+    su carpeta, así que "/storage/visit_sheets/../off_market/1/x.jpg" llegaría
+    a la carpeta privada con una comparación literal.
+    """
+    normalized = "/" + posixpath.normpath(path).lstrip("/")
+    return any(
+        normalized == prefix or normalized.startswith(prefix + "/")
+        for prefix in PRIVATE_STORAGE_PREFIXES
+    )
+
 
 class AuthMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request, call_next):
 
         path = request.url.path
+
+        # Antes que nada: 404 aunque haya sesión, sin decir si existe
+        if is_private_storage(path):
+
+            return PlainTextResponse("Not Found", status_code=404)
 
         if path.startswith("/api"):
             return await call_next(request)

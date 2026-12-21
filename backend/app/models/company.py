@@ -5,6 +5,7 @@ from sqlalchemy import Integer
 from sqlalchemy import String
 from sqlalchemy import Text
 from sqlalchemy import Boolean
+from sqlalchemy import SmallInteger
 from sqlalchemy import DateTime
 from sqlalchemy import ForeignKey
 from sqlalchemy import Table
@@ -76,6 +77,11 @@ class Company(Base):
 
     # Prefijo del ID de documento en fichas de visita: "MOYZA-VISIT"
     document_prefix = Column(String(20), nullable=True)
+
+    # Dígito delante de la referencia de las propiedades off-market
+    # (PLAN_PROPIEDADES_OFF_MARKET.md §3.1): 1 MOYZA (10001…), 2 MOES (20001…).
+    # Sin prefijo la empresa no puede dar de alta off-market.
+    ref_prefix = Column(SmallInteger, nullable=True)
 
     # Comunicaciones
     email_sender_name = Column(String, nullable=True)  # "Sistema Moyza"

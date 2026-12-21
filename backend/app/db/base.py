@@ -34,3 +34,5 @@ from app.models.notification import Notification
 from app.models.closing import Closing
 from app.models.property_review import PropertyReview
 from app.models.property_buyer_match import PropertyBuyerMatch
+from app.models.property_off_market_detail import PropertyOffMarketDetail
+from app.models.property_file import PropertyFile

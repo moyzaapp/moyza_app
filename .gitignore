@@ -66,9 +66,14 @@ docker-compose.override.yml
 Thumbs.db
 
 # --- App storage (user uploads / generated files) ---
+# Producción monta ./storage; en local docker-compose.local.yml monta ./backend
+# y los archivos caen en backend/storage (fotos off-market, captaciones, PDFs)
 storage/**
 !storage/.gitkeep
 !storage/**/.gitkeep
+backend/storage/**
+!backend/storage/.gitkeep
+!backend/storage/**/.gitkeep
 
 # --- Ignore specific files .pdf
 *.pdf
