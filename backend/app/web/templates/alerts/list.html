@@ -424,9 +424,18 @@
                                         {% if alert.id in profile_missing_ids %}
                                         <div class="mt-2">{{ ui.badge("Sin perfil", "gray", extra="whitespace-nowrap") }}</div>
                                         {% endif %}
-                                        {# Desde 2026-12-18 el listado ya no pinta los badges de atención («Volver a
-                                           llamar · intento N de 3», «Sin gestionar», «Sin actividad»): siguen en el
-                                           detalle, la campana, el email y el filtro «Sin gestionar». #}
+                                        {# Solo en Pendientes sin ninguna gestión: «Sin gestionar · N d hábiles» desde la
+                                           asignación, ámbar si ya venció el plazo y gris si no (2026-12-21). «Volver a
+                                           llamar» y «Sin actividad» no se pintan en el listado desde 2026-12-18: siguen
+                                           en el detalle, la campana, el email y el filtro «Sin gestionar». #}
+                                        {% set clock = pending_clocks.get(alert.id) %}
+                                        {% if clock %}
+                                        {% set clock_title = ("Venció el " if clock.overdue else "Vence el ") ~ clock.due_label %}
+                                        <div class="mt-2" title="{{ clock_title }}">
+                                            {{ ui.badge(clock.badge, "amber" if clock.overdue else "gray", dot=clock.overdue, extra="whitespace-nowrap") }}
+                                            <span class="sr-only">, {{ clock_title | lower }}</span>
+                                        </div>
+                                        {% endif %}
                                     </td>
 
                                     <td class="px-6 py-4 text-center">
@@ -1122,7 +1131,7 @@
         form.action = '/alerts/' + encodeURIComponent(btn.dataset.alertId) + '/cede';
         if (subtitle) subtitle.textContent = btn.dataset.lead;
         assign.setCurrent(btn.dataset.agentId, btn.dataset.agentName);
-        // Vista unificada: solo los agentes de la empresa de la alerta
+        // Vista unificada: la empresa de la fila, para avisar si el destino es de otra
         assign.setCompany(btn.dataset.companyId, btn.dataset.companyName);
         UI.openModal('cedeModal', btn);
     });

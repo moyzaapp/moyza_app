@@ -200,18 +200,38 @@ def test_lupa_html_con_distintivo(ctx):
     assert f'href="/alerts/{rows[0]["alert_id"]}"' not in html
 
 
-def test_alta_y_reasignacion_con_los_tres_grupos(ctx):
+def test_alta_y_reasignacion_con_un_grupo_por_empresa(ctx):
+    """Desde 2026-12-21 sin grupo combinado y cada agente una sola vez: el de
+    las dos empresas va a la principal de su usuario (como en Usuarios); sin
+    usuario, a la activa. La empresa activa primero."""
+    from app.models.user import User
     from app.services import alert_assignment_service as svc
 
+    def by_label(groups):
+        return {g["label"]: {a.id for a in g["agents"]} for g in groups}
+
     groups = svc.assignable_agents(ctx.db, ctx.moyza.id)
-    by_agent = {a.id: g["label"] for g in groups for a in g["agents"]}
-    assert by_agent[ctx.agents["ana"].id] == "MOYZA"
-    assert by_agent[ctx.agents["carla"].id] == "MOES PREMIUM"
-    assert by_agent[ctx.agents["dual"].id] == "MOYZA, MOES PREMIUM"
-    # Sin dados de baja; los de la empresa de la alerta primero
-    assert ctx.agents["baja"].id not in by_agent
-    labels = [g["label"] for g in groups]
-    assert labels.index("MOYZA") < labels.index("MOYZA, MOES PREMIUM") < labels.index("MOES PREMIUM")
+    assert [g["label"] for g in groups] == ["MOYZA", "MOES PREMIUM"]
+    assert [g["company_id"] for g in groups] == [ctx.moyza.id, ctx.moes.id]
+    labels = by_label(groups)
+    assert ctx.agents["ana"].id in labels["MOYZA"] and ctx.agents["carla"].id in labels["MOES PREMIUM"]
+    # dual sin usuario: con la activa (MOYZA), y solo ahí
+    assert ctx.agents["dual"].id in labels["MOYZA"] and ctx.agents["dual"].id not in labels["MOES PREMIUM"]
+    # Sin dados de baja
+    assert ctx.agents["baja"].id not in labels["MOYZA"] | labels["MOES PREMIUM"]
+    # Con MOES activa, MOES primero y dual con MOES
+    moes_groups = svc.assignable_agents(ctx.db, ctx.moes.id)
+    assert [g["label"] for g in moes_groups] == ["MOES PREMIUM", "MOYZA"]
+    assert ctx.agents["dual"].id in by_label(moes_groups)["MOES PREMIUM"]
+
+    # Con usuario cuya empresa principal es MOES, dual va a MOES aunque la activa sea MOYZA
+    user = User(email=EMAIL.format("dual"), full_name="Dual", hashed_password="x", is_active=True,
+                primary_company_id=ctx.moes.id)
+    user.companies.extend([ctx.moyza, ctx.moes])
+    ctx.db.add(user)
+    ctx.db.flush()
+    labels = by_label(svc.assignable_agents(ctx.db, ctx.moyza.id))
+    assert ctx.agents["dual"].id in labels["MOES PREMIUM"] and ctx.agents["dual"].id not in labels["MOYZA"]
 
 
 def test_ventana_sin_gestionar_nombra_al_agente_de_fuera_y_omite_bajas(ctx):

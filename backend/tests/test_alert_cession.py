@@ -153,9 +153,9 @@ class TestValidateCession:
         with pytest.raises(AlertAssignmentError, match="ti mismo"):
             self._validate(to=_agent(1))
 
-    def test_solo_agentes_de_la_empresa_de_la_alerta(self):
-        with pytest.raises(AlertAssignmentError, match="agentes de MOYZA"):
-            self._validate(to=_agent(2, companies=(2,)))
+    def test_agentes_de_cualquier_empresa(self):
+        # Desde 2026-12-21 se puede ceder a un agente que no es de la empresa de la alerta
+        self._validate(to=_agent(2, companies=(2,)))
         self._validate(to=_agent(2, companies=(1, 2)))
 
     def test_motivo_obligatorio(self):
@@ -295,12 +295,18 @@ def test_reasignar_despues_quita_la_marca_de_cedido(ctx):
     assert [log.kind for log in alert.assignment_logs] == ["reassigned", "ceded", "created"]
 
 
-def test_agentes_para_ceder_solo_de_la_empresa_sin_el_cedente(ctx):
-    agents = svc.cession_agents(ctx.db, ctx.moyza.id, exclude_agent_id=ctx.ana.id)
+def test_agentes_para_ceder_de_cualquier_empresa_sin_el_cedente(ctx):
+    """Desde 2026-12-21: todos los activos de cualquier empresa, un grupo por
+    empresa con la de la alerta primero, y sin el cedente."""
+    agents = svc.cession_agents(ctx.db, exclude_agent_id=ctx.ana.id)
     ids = {a.id for a in agents}
-    assert ctx.bea.id in ids and ctx.ana.id not in ids and ctx.carla.id not in ids
-    [group] = svc.assignable_agents_for_cession(ctx.db, ctx.moyza.id, ctx.ana.id)
-    assert group["label"] == ctx.moyza.name
+    assert ctx.bea.id in ids and ctx.carla.id in ids and ctx.ana.id not in ids
+    groups = svc.assignable_agents_for_cession(ctx.db, ctx.moyza.id, ctx.ana.id)
+    assert groups[0]["label"] == ctx.moyza.name and groups[0]["company_id"] == ctx.moyza.id
+    by_label = {g["label"]: {a.id for a in g["agents"]} for g in groups}
+    assert ctx.bea.id in by_label[ctx.moyza.name] and ctx.ana.id not in by_label[ctx.moyza.name]
+    assert ctx.carla.id in by_label[ctx.moes.name]
+    assert all(ctx.ana.id not in ids for ids in by_label.values())
 
 
 # ---------------------------------------------------------------------------
@@ -485,7 +491,7 @@ def test_ceder_desde_el_detalle(data):
     ana = _Client(EMAIL.format("ana"))
     bea = _Client(EMAIL.format("bea"))
 
-    # El detalle de Ana tiene el botón y el modal con solo agentes de MOYZA, sin ella
+    # El detalle de Ana tiene el botón y el modal con los agentes de las dos empresas, sin ella
     status, body, _ = ana.get(f"/alerts/{alert_id}")
     assert status == 200
     assert 'data-modal-open="cedeModal"' in body and 'id="ceAgentSelect"' in body
@@ -493,8 +499,9 @@ def test_ceder_desde_el_detalle(data):
     assert "Entiendo que cedo este comprador" in body
     modal = body[body.index('id="ceAgentSelect"'):]
     modal = modal[:modal.index("</select>")]
-    assert f'value="{data["bea"]}"' in modal
-    assert f'value="{data["carla"]}"' not in modal and f'value="{data["ana"]}"' not in modal
+    assert f'value="{data["bea"]}"' in modal and f'value="{data["carla"]}"' in modal
+    assert f'value="{data["ana"]}"' not in modal
+    assert modal.index('label="MOYZA"') < modal.index('label="MOES PREMIUM"')
 
     status, _, headers = _cede(ana, alert_id, data["bea"])
     assert status == 302 and headers.get("location") == "/alerts"
@@ -550,7 +557,6 @@ def test_destino_motivo_y_casilla_obligatorios(data):
     ana = _Client(EMAIL.format("ana"))
 
     cases = [
-        (dict(agent_id=data["carla"]), "Solo puedes ceder el comprador a agentes de"),
         (dict(agent_id=""), "Elige el agente"),
         (dict(agent_id=data["ana"]), "ti mismo"),
         (dict(agent_id=data["bea"], reason="  "), "motivo"),
@@ -566,6 +572,33 @@ def test_destino_motivo_y_casilla_obligatorios(data):
     db, alert = _get_alert(alert_id)
     assert alert.agent_id == data["ana"] and not alert.is_ceded
     db.close()
+
+
+def test_ceder_a_agente_de_otra_empresa(data):
+    """Desde 2026-12-21 Ana (MOYZA) puede ceder a Carla (solo MOES): la alerta
+    sigue siendo de MOYZA y Carla no cambia de empresas."""
+    _clear_queue(data, "ana", "carla")
+    alert_id = _new_alert_for(data, f"{TAG} OTRA EMPRESA", "ana")
+    ana = _Client(EMAIL.format("ana"))
+
+    status, _, headers = _cede(ana, alert_id, data["carla"])
+    assert status == 302 and headers.get("location") == "/alerts", _flash(headers)
+    flash = _flash(headers)
+    assert flash.get("category") == "success"
+    assert flash.get("message") == f"Has cedido el comprador {TAG} OTRA EMPRESA a {TAG} CARLA"
+
+    db, alert = _get_alert(alert_id)
+    assert alert.agent_id == data["carla"] and alert.status == "PENDING"
+    assert alert.is_ceded and alert.ceded_by_agent_id == data["ana"]
+    assert alert.company_id == alert.company.id and alert.company.code == "MOYZA"
+    from app.models.agent import Agent
+    assert [c.code for c in db.get(Agent, data["carla"]).companies] == ["MOES"]
+    db.close()
+
+    # Carla la ve en su listado aunque su empresa sea MOES
+    carla = _Client(EMAIL.format("carla"), "MOES")
+    status, body, _ = carla.get("/alerts")
+    assert status == 200 and f"{TAG} OTRA EMPRESA" in body
 
 
 def test_fuera_de_plazo_boton_desactivado_y_ruta_rechaza(data):

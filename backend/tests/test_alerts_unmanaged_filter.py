@@ -447,22 +447,24 @@ def stalled_data(data):
     return out
 
 
-def test_el_listado_ya_no_pinta_badges_de_atencion(stalled_data):
-    """Desde 2026-12-18 el listado no muestra «Sin actividad» ni «Sin gestionar»
-    en las filas, ni para el admin ni para el agente; siguen en el detalle."""
+def test_el_listado_solo_pinta_sin_gestionar_en_pendientes(stalled_data):
+    """Desde 2026-12-21 el listado muestra «Sin gestionar · N d hábiles» solo en
+    las Pendientes sin ninguna gestión (admin y agente); «Sin actividad» no sale
+    en las filas desde 2026-12-18 (sigue en el detalle)."""
     parada, nunca = f"{TAG} DORA PARADA", f"{TAG} DORA NUNCA"
 
     _, body, _ = _Client(ADMIN_EMAIL, "MOYZA").get(f"/alerts?agent_id={stalled_data['dora']}")
     table = _alerts_table(body)
     assert parada in table and nunca in table
     assert "Sin actividad" not in _row(table, parada) and "Venció el" not in _row(table, parada)
-    assert "Sin gestionar · " not in _row(table, nunca) and "Venció el" not in _row(table, nunca)
+    assert "Sin gestionar · " in _row(table, nunca) and " hábiles" in _row(table, nunca)
+    assert "Venció el " in _row(table, nunca)  # 6 días > plazo: ámbar y vencida
 
     status, body, _ = _Client(EMAIL.format("dora"), "MOYZA").get("/alerts")
     assert status == 200
     table = _alerts_table(body)
     assert "Sin actividad" not in _row(table, parada) and "Venció el" not in _row(table, parada)
-    assert "Sin gestionar · " not in _row(table, nunca)
+    assert "Sin gestionar · " in _row(table, nunca) and "Venció el " in _row(table, nunca)
 
 
 def test_sin_actividad_solo_la_ve_el_admin_en_el_detalle(stalled_data):

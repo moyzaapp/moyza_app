@@ -390,9 +390,10 @@ def test_target_groups_descarta_el_grupo_que_solo_tenia_al_saliente(db, ctx, mon
 
     _, leaving = _person(db, ctx, "solo", codes=("MOYZA", "MOES"))
     _, other = _person(db, ctx, "solootro")
-    monkeypatch.setattr(svc, "companion_agent_groups", lambda _db, _cid: [
-        {"label": "MOYZA", "agents": [other]},
-        {"label": "MOYZA, MOES PREMIUM", "agents": [leaving]},
+    # `agent_groups_by_company` ya excluye al saliente y los grupos vacíos; `_target_groups`
+    # solo quita `company_id` del formato
+    monkeypatch.setattr(svc, "agent_groups_by_company", lambda _db, _cid, _exclude: [
+        {"label": "MOYZA", "agents": [other], "company_id": ctx["moyza_id"]},
     ])
     groups = svc._target_groups(db, ctx["moyza_id"], leaving.id)
     assert groups == [{"label": "MOYZA", "agents": [other]}]

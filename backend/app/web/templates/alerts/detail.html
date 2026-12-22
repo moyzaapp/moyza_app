@@ -504,8 +504,9 @@
                         {% endif %}
                         {% endif %}
 
-                        {# Ceder a otro agente de la empresa (PLAN_CEDER_COMPRADORES.md §5): mientras
-                           no venza el plazo de gestión; después, desactivado con el motivo visible #}
+                        {# Ceder a otro agente de cualquier empresa (PLAN_CEDER_COMPRADORES.md §5; desde
+                           2026-12-21 sin limitar a la empresa de la alerta): mientras no venza el plazo
+                           de gestión; después, desactivado con el motivo visible #}
                         {% if show_cede %}
                         {% if can_cede and cession_groups %}
                         {{ ui.button("Ceder comprador", "secondary", attrs='data-modal-open="cedeModal"', extra="w-full") }}
@@ -515,7 +516,7 @@
                         {% else %}
                         {{ ui.button("Ceder comprador", "secondary", attrs='disabled aria-describedby="cedeDisabledHint"', extra="w-full") }}
                         <p id="cedeDisabledHint" class="text-xs text-gray-500">
-                            {{ cession_expired_message if not can_cede else "No hay otros agentes en " ~ brand_name ~ " a los que ceder el comprador." }}
+                            {{ cession_expired_message if not can_cede else "No hay otros agentes a los que ceder el comprador." }}
                         </p>
                         {% endif %}
                         {% endif %}

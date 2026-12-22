@@ -30,8 +30,10 @@ Reglas (decisiones §4):
 para poder probarlas como `visit_agents.resolve_visit_agents`.
 
 Ceder (PLAN_CEDER_COMPRADORES.md §5 y §7): el agente de una alerta abierta
-puede pasársela a otro agente de la empresa de la alerta mientras su reloj
-de atención no haya vencido (`can_cede`). Motivo obligatorio. Mismos efectos
+puede pasársela a otro agente activo de cualquier empresa activa (desde
+2026-12-21; antes solo de la empresa de la alerta, §7-2) mientras su reloj
+de atención no haya vencido (`can_cede`). La alerta no cambia de empresa ni
+el receptor de empresas, como al reasignar. Motivo obligatorio. Mismos efectos
 que reasignar (Pendiente, sin leer, reloj de cero), con `kind = "ceded"` en
 el historial, marca `ceded_at` / `ceded_by_agent_id` en la alerta, aviso
 "Te han cedido un comprador" al nuevo agente y `alert_ceded` a los admins
@@ -63,13 +65,12 @@ from app.models.company import Company
 from app.models.property_alert import PropertyAlert
 from app.services import alert_view
 from app.services import buyer_attention_service
-from app.services.company_scope import in_company
-from app.services.company_scope import scope_active_agents
+from app.services.company_scope import active_agents
 from app.services.notification_service import NotificationKind
 from app.services.notification_service import notify
 from app.services.notification_service import notify_alert_ceded
 from app.services.notification_service import users_for_agent
-from app.services.visit_agents import companion_agent_groups
+from app.services.visit_agents import agent_groups_by_company
 from app.services.visit_agents import get_agent_in_any_company
 from app.web.dependencies.auth import is_admin
 
@@ -134,12 +135,14 @@ def clean_reason(reason) -> Optional[str]:
 # ---------------------------------------------------------------------------
 
 def assignable_agents(db: Session, company_id: int) -> list[dict]:
-    """Agentes elegibles (todas las empresas activas, §4-1) agrupados por empresa.
+    """Agentes elegibles (todas las empresas activas, §4-1), un grupo por empresa.
 
-    Mismo formato y orden que el acompañante de visitas:
-    [{"label": "MOYZA", "agents": [...]}, {"label": "MOYZA, MOES PREMIUM", ...}, ...].
+    Desde 2026-12-21 sin el grupo combinado «MOYZA, MOES PREMIUM»: cada agente
+    una sola vez, el de las dos empresas en la principal de su usuario
+    (`visit_agents.agent_groups_by_company`). La empresa activa, primero:
+    [{"label": "MOYZA", "agents": [...], "company_id": 1}, {"label": "MOES PREMIUM", ...}].
     """
-    return companion_agent_groups(db, company_id)
+    return agent_groups_by_company(db, company_id)
 
 
 def resolve_assignee(
@@ -274,8 +277,9 @@ def validate_cession(alert, to_agent, *, by_agent, reason, now: Optional[datetim
                      since=_FROM_SETTINGS) -> None:
     """Comprueba que `by_agent` puede ceder `alert` a `to_agent`; lanza AlertAssignmentError si no.
 
-    `to_agent` debe pertenecer a la empresa de la alerta (§7-2) y el motivo
-    es obligatorio (§7-3).
+    `to_agent` puede ser de cualquier empresa activa (desde 2026-12-21; la
+    regla §7-2 de «solo la empresa de la alerta» se retiró) y el motivo es
+    obligatorio (§7-3).
     """
     if by_agent is None:
         raise AlertAssignmentError("Tu usuario no tiene ficha de agente asociada")
@@ -289,21 +293,20 @@ def validate_cession(alert, to_agent, *, by_agent, reason, now: Optional[datetim
         raise AlertAssignmentError("Elige el agente al que cedes el comprador")
     if to_agent.id == by_agent.id:
         raise AlertAssignmentError("No puedes cederte el comprador a ti mismo")
-    if not in_company(to_agent, alert.company_id):
-        company_name = alert.company.name if alert.company is not None else "la empresa de la alerta"
-        raise AlertAssignmentError(f"Solo puedes ceder el comprador a agentes de {company_name}")
     if clean_reason(reason) is None:
         raise AlertAssignmentError("Indica el motivo de la cesión")
 
 
-def cession_agents(db: Session, company_id: int, exclude_agent_id: Optional[int] = None) -> list:
-    """Agentes activos de la empresa a los que se puede ceder (sin el propio cedente), por nombre.
+def cession_agents(db: Session, exclude_agent_id: Optional[int] = None) -> list:
+    """Agentes activos de cualquier empresa activa a los que se puede ceder (sin el cedente), por nombre.
 
-    Sin los dados de baja (PLAN_BAJA_USUARIOS.md §4.3).
+    Sin los dados de baja (PLAN_BAJA_USUARIOS.md §4.3). Desde 2026-12-21 no se
+    limita a la empresa de la alerta.
     """
     query = (
-        scope_active_agents(db.query(Agent), company_id)
+        active_agents(db.query(Agent))
         .options(selectinload(Agent.companies))
+        .filter(Agent.companies.any(Company.is_active.is_(True)))
         .order_by(Agent.name)
     )
     if exclude_agent_id is not None:
@@ -313,16 +316,12 @@ def cession_agents(db: Session, company_id: int, exclude_agent_id: Optional[int]
 
 def assignable_agents_for_cession(db: Session, company_id: int,
                                   exclude_agent_id: Optional[int] = None) -> list[dict]:
-    """`cession_agents` en el formato de grupos de `assign_fields` (un solo grupo: la empresa).
+    """Grupos de `assign_fields` para ceder: un grupo por empresa activa, sin el cedente.
 
-    El grupo lleva `company_id`: el listado de la vista unificada junta los
-    grupos de varias empresas y el JS solo deja elegir los de la alerta.
+    Misma lista que «Reasignar» (`agent_groups_by_company`), con la empresa
+    de la alerta (`company_id`) primero. Cada grupo lleva `company_id`.
     """
-    agents = cession_agents(db, company_id, exclude_agent_id)
-    if not agents:
-        return []
-    company = db.get(Company, company_id)
-    return [{"label": company.name if company is not None else "", "agents": agents, "company_id": company_id}]
+    return agent_groups_by_company(db, company_id, exclude_agent_id)
 
 
 

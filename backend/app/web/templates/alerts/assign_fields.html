@@ -8,14 +8,15 @@
     {{ assign_fields("ra", groups=assignable_groups, is_admin=True, mode="reassign") }}
     {{ assign_fields("ce", groups=cession_groups, mode="cede") }}
 
-  - groups: [{label, agents}] de alert_assignment_service.assignable_agents
-    (todas las empresas activas, agrupadas por empresa como el acompañante de visitas).
+  - groups: [{label, agents, company_id}] de alert_assignment_service.assignable_agents
+    (todas las empresas activas, un grupo por empresa y cada agente una sola vez:
+    el de dos empresas, en la principal de su usuario).
   - mode "create": el admin elige agente (por defecto el captador) con motivo
     opcional si cambia; el agente solo ve "Se asignará a {captador}".
   - mode "reassign": select obligatorio y motivo opcional siempre visible.
   - mode "cede" (el agente cede su comprador, PLAN_CEDER_COMPRADORES.md §5):
-    select obligatorio solo con agentes de la empresa de la alerta
-    (alert_assignment_service.assignable_agents_for_cession), motivo
+    select obligatorio con los agentes de cualquier empresa activa, sin el cedente
+    (alert_assignment_service.assignable_agents_for_cession; desde 2026-12-21), motivo
     obligatorio y aviso ámbar de comisión con la casilla "Entiendo que cedo
     este comprador", que habilita el botón de enviar del formulario.
   El bloque nace oculto en el alta y se muestra al conocer la propiedad (el JS
@@ -23,8 +24,7 @@
   con un campo oculto). Necesita `with context` (lee active_company).
   - company: empresa del bloque si no es la activa (cesión en el detalle de una alerta
     de otra de las empresas del agente, vista unificada de PLAN_VISTA_UNIFICADA_AGENTES.md).
-  - Los grupos pueden llevar `company_id` (cesión desde el listado unificado): el
-    optgroup lo expone en data-company-id.
+  - Los grupos llevan `company_id`: el optgroup lo expone en data-company-id.
 #}
 {% macro assign_fields(prefix, groups=[], is_admin=False, mode="create", company=None) -%}
 {% set input_cls = "w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500/40 focus:border-blue-500" %}

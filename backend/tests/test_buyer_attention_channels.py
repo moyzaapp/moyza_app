@@ -16,7 +16,8 @@ ajustado por PLAN_RECORDATORIO_SIN_RESPUESTA.md §3.2).
     ni email, ni Inicio (PLAN_SIN_ACTIVIDAD_AGENTES.md);
   - Inicio del agente y «Requiere atención» del admin con las dos reglas.
 - Integración contra la app levantada (se omite si no responde): el listado
-  /alerts ya no muestra los badges en las filas (2026-12-18); el detalle sí, con el vencimiento.
+  /alerts solo muestra «Sin gestionar · N d hábiles» en las filas Pendientes sin gestión
+  (2026-12-21); las de aquí están En proceso, así que no llevan badge; el detalle sí, con el vencimiento.
 
 Ningún test envía emails reales ni WhatsApp.
 
@@ -558,7 +559,7 @@ def live_alert():
 
 
 def test_listado_y_detalle_muestran_horas_habiles(live_alert):
-    # El listado ya no pinta el badge en la fila (2026-12-18); el detalle sí
+    # La alerta está En proceso: sin badge en la fila (solo Pendientes sin gestión, 2026-12-21); el detalle sí
     status, html = _get(f"/alerts?q={TAG}")
     assert status == 200
     assert f"{TAG} Comprador" in html
@@ -571,7 +572,7 @@ def test_listado_y_detalle_muestran_horas_habiles(live_alert):
 
 
 def test_listado_y_detalle_volver_a_llamar(live_callback_alert):
-    # El listado ya no pinta el badge en la fila (2026-12-18); el detalle sí
+    # La alerta está En proceso: sin badge en la fila (solo Pendientes sin gestión, 2026-12-21); el detalle sí
     status, html = _get(f"/alerts?q={TAG}")
     assert status == 200
     assert f"{TAG} Comprador" in html
