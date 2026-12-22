@@ -572,8 +572,10 @@ def _can_hold_profile(alert: PropertyAlert) -> bool:
 # con valor cuenta como dato del perfil (`_profile_values_present`).
 # `garage` y `terrace` (PLAN_PERFIL_DORMITORIOS_TERRAZA.md): "yes" / vacío
 # (indiferente), mismo trato que el ascensor.
-PROFILE_TEXT_FIELDS = ("property_type", "min_price", "max_price", "min_bedrooms", "max_bedrooms", "min_bathrooms",
-                       "elevator", "garage", "terrace")
+# `min_m2` / `max_m2` (PLAN_PERFIL_TERRENOS_LOCALES.md, D3): opcionales, solo
+# se guardan si algún tipo marcado es terreno, suelo, parcela o local.
+PROFILE_TEXT_FIELDS = ("property_type", "min_price", "max_price", "min_bedrooms", "max_bedrooms", "min_m2", "max_m2",
+                       "min_bathrooms", "elevator", "garage", "terrace")
 PROFILE_LOCATION_FIELDS = ("country", "province")
 
 
@@ -605,6 +607,19 @@ def _profile_values(form_data, notes_field: str = "notes", **overrides) -> dict:
     return values
 
 
+def _profile_range_error(values: dict) -> Optional[str]:
+    """Error de rango del perfil enviado: dormitorios o m² con mín. > máx. (None si no hay).
+
+    Los m² solo se comprueban si algún tipo marcado es del grupo sin
+    dormitorios (PLAN_PERFIL_TERRENOS_LOCALES.md, D3: si no, no se guardan ni
+    filtran, y un valor oculto no debe impedir guardar).
+    """
+    error = buyer_matching.bedrooms_range_error(values.get("min_bedrooms"), values.get("max_bedrooms"))
+    if error is None and buyer_matching.m2_applies(values.get("property_types")):
+        error = buyer_matching.m2_range_error(values.get("min_m2"), values.get("max_m2"))
+    return error
+
+
 def _profile_values_present(values: dict) -> bool:
     """True si el formulario trae algún dato del perfil.
 
@@ -634,6 +649,8 @@ def _profile_kwargs(alert: PropertyAlert, values: dict, criteria: Optional[Buyer
         max_price=values["max_price"],
         min_bedrooms=values["min_bedrooms"],
         max_bedrooms=values["max_bedrooms"],
+        min_m2=values["min_m2"],
+        max_m2=values["max_m2"],
         min_bathrooms=values["min_bathrooms"],
         elevator=values["elevator"],
         garage=values["garage"],
@@ -2421,14 +2438,17 @@ async def save_alert_search_profile(
     """Guarda el perfil de búsqueda del comprador desde su alerta (paso Perfil).
 
     PLAN_ALERTA_SIN_REFERENCIA.md (decisión cerrada 4): upsert del perfil del
-    comprador (uno por comprador, sin m²) con la operación y el agente de la
+    comprador (uno por comprador; m² solo para terrenos, suelos, parcelas y
+    locales, PLAN_PERFIL_TERRENOS_LOCALES.md D3) con la operación y el agente de la
     alerta. Vale para cualquier alerta, con o sin referencia.
 
     PLAN_PERFIL_OBLIGATORIO.md: el perfil debe traer los mínimos
     (`buyer_matching.missing_profile_fields`; desde PLAN_PERFIL_ZONAS.md tipo,
     precio máximo, dormitorios mín. o máx. (PLAN_PERFIL_DORMITORIOS_TERRAZA.md),
     población y zona si la población tiene zonas; mín. de dormitorios no mayor
-    que el máx., `bedrooms_range_error`); si no, no se guarda nada. Si el perfil del
+    que el máx., `bedrooms_range_error`; para terrenos, suelos, parcelas y
+    locales sin dormitorios y con precio mín. o máx., y m² opcionales con
+    `m2_range_error`, PLAN_PERFIL_TERRENOS_LOCALES.md); si no, no se guarda nada. Si el perfil del
     comprador aún NO estaba completo, guardarlo registra un seguimiento
     CONTACTADO (perfil = contactado, avanza la etapa); si ya lo estaba, es una
     edición y registra PERFIL_GUARDADO (no mueve la etapa). En ambos casos el
@@ -2504,7 +2524,8 @@ async def save_alert_search_profile(
             set_flash(response, "error",
                       f"Faltan datos del perfil: {buyer_matching.missing_profile_text(missing)}")
             return response
-        range_error = buyer_matching.bedrooms_range_error(values["min_bedrooms"], values["max_bedrooms"])
+        # Dormitorios y m² (PLAN_PERFIL_TERRENOS_LOCALES.md, D3) con mín. > máx.
+        range_error = _profile_range_error(values)
         if range_error:
             response = RedirectResponse(url=_profile_step_url(alert_id), status_code=302)
             set_flash(response, "error", range_error)
@@ -3534,7 +3555,8 @@ async def add_follow_up(
         elif _profile_values_present(values):
             # Con datos: deben cumplir los mínimos (también si el perfil es opcional)
             missing = _missing_in_profile_form(db, alert, values)
-            range_error = buyer_matching.bedrooms_range_error(values["min_bedrooms"], values["max_bedrooms"])
+            # Dormitorios y m² (PLAN_PERFIL_TERRENOS_LOCALES.md, D3) con mín. > máx.
+            range_error = _profile_range_error(values)
             profile_values = values
         else:
             # Sin datos: vale si el perfil ya estaba completo (no se toca) o no
@@ -4304,6 +4326,8 @@ async def save_search_criteria(
     max_price: str = Form(None),
     min_bedrooms: str = Form(None),
     max_bedrooms: str = Form(None),
+    min_m2: str = Form(""),
+    max_m2: str = Form(""),
     min_bathrooms: str = Form(None),
     elevator: str = Form(None),
     garage: str = Form(None),
@@ -4314,9 +4338,10 @@ async def save_search_criteria(
     """Crear o actualizar el perfil de búsqueda de un comprador.
 
     Admin y agentes con acceso al comprador. Para el agente, el agente
-    responsable del perfil es siempre su propia ficha. Sin m²
-    (PLAN_ALERTA_SIN_REFERENCIA.md, decisión cerrada 5): los valores antiguos
-    se conservan en la base de datos, pero ya no se editan ni filtran.
+    responsable del perfil es siempre su propia ficha. m²
+    (PLAN_PERFIL_TERRENOS_LOCALES.md, D3): opcionales, solo se guardan si
+    algún tipo marcado es terreno, suelo, parcela o local (si no, NULL), con
+    mín. no mayor que el máx. (`m2_range_error`).
 
     PLAN_PERFIL_UBICACION.md: mismos mínimos que el perfil de la alerta
     (`buyer_matching.missing_profile_fields`; desde PLAN_PERFIL_ZONAS.md tipo,
@@ -4376,6 +4401,8 @@ async def save_search_criteria(
         max_price=max_price,
         min_bedrooms=min_bedrooms,
         max_bedrooms=max_bedrooms,
+        min_m2=min_m2,
+        max_m2=max_m2,
         min_bathrooms=min_bathrooms,
         elevator=elevator,
         garage=garage,
@@ -4398,8 +4425,9 @@ async def save_search_criteria(
         set_flash(response, "error",
                   f"Faltan datos del perfil: {buyer_matching.missing_profile_text(missing)}")
         return response
-    # Mín. de dormitorios mayor que el máx.: en cualquier operación (PLAN_PERFIL_DORMITORIOS_TERRAZA.md §3.1)
-    range_error = buyer_matching.bedrooms_range_error(min_bedrooms, max_bedrooms)
+    # Mín. de dormitorios mayor que el máx.: en cualquier operación (PLAN_PERFIL_DORMITORIOS_TERRAZA.md §3.1);
+    # igual con los m² si algún tipo es del grupo (PLAN_PERFIL_TERRENOS_LOCALES.md, D3)
+    range_error = _profile_range_error(profile)
     if range_error:
         response = RedirectResponse(url=f"/buyers/{buyer_id}?tab=criteria", status_code=302)
         set_flash(response, "error", range_error)

@@ -151,6 +151,12 @@ class Property(Base):
         default=False
     )
 
+    # Marcas manuales del admin (PLAN_PROPIEDADES_MARCAS_GARAJE_CUOTAS.md D1,
+    # `PropertyFlag`): el CRM no tiene estos datos y el ETL no las escribe.
+    garage_optional = Column(Boolean, nullable=False, default=False, server_default="false")
+
+    installment_sale = Column(Boolean, nullable=False, default=False, server_default="false")
+
     report_frequency = Column(
         String,
         nullable=True

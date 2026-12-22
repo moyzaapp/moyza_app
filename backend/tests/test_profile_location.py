@@ -644,6 +644,120 @@ def test_partial_un_solo_pais_fijo(env):
 
 
 # ---------------------------------------------------------------------------
+# Terrenos, suelos, parcelas y locales (PLAN_PERFIL_TERRENOS_LOCALES.md §3.5, D8)
+# ---------------------------------------------------------------------------
+
+D8_HELP = ("Datos mínimos: tipo, precio máximo, dormitorios, población y zona (si la población tiene zonas); "
+           "para terrenos, suelos, parcelas y locales: tipo, precio (mín. o máx.), población y zona")
+
+
+def _local_prop(env):
+    """«Local comercial» junto a los «Piso» del entorno: los dos salen como opciones de tipo."""
+    from app.models.property import Property
+    prop = Property(title="PYTEST Local", address="Calle PYTEST Local 1", city="Jaen", zona="Centro",
+                    property_type="Local comercial", business_type="Venta", price=90000, status="Activa",
+                    m2_construidos=120, company_id=env.moyza.id, agent_id=env.agents["ana"].id)
+    env.db.add(prop)
+    env.db.commit()
+    return prop
+
+
+def _input_tag(html, field_id):
+    match = re.search(r'<input type="number" id="%s"[^>]*>' % field_id, html)
+    assert match, field_id
+    return match.group(0)
+
+
+def _m2_tag(html, prefix):
+    match = re.search(r'<div id="%sM2"[^>]*>' % prefix, html)
+    assert match, prefix
+    return match.group(0)
+
+
+def test_formulario_tipos_sin_dormitorios_perfil_de_piso(env):
+    _local_prop(env)
+    _complete_profile(env, property_types=["Piso"], min_m2=300)
+    alert = _property_alert(env, "ana", "ana")
+    _add_follow_up(env, env.users["ana"], alert, "SIN_RESPUESTA")
+    _, html = _detail(env, env.users["ana"], alert, step="profile")
+
+    # data-no-bedrooms solo en los tipos del grupo
+    assert re.search(r'name="property_types" value="Local comercial"[^>]*data-no-bedrooms="1"', html)
+    assert not re.search(r'name="property_types" value="Piso"[^>]*data-no-bedrooms', html)
+    assert html.count('data-no-bedrooms="1"') == 2            # paso Perfil y modal de seguimiento
+
+    # Regla normal: precio máximo obligatorio, dormitorios con asterisco y m² ocultos
+    assert 'id="spPrice" class="sm:col-span-2" data-price-min data-price-error="spPriceError"' in html
+    assert "Indica al menos el precio mínimo o el máximo" in html
+    assert " required " in _input_tag(html, "spMaxPrice")
+    assert _m2_tag(html, "sp") == ('<div id="spM2" class="sm:col-span-2 hidden" data-m2-fields '
+                                   'data-m2-error="spM2Error">')
+    # Ocultos van deshabilitados y sin el valor antiguo (un valor oculto nunca filtra)
+    min_m2 = _input_tag(html, "spMinM2")
+    assert 'inputmode="numeric" disabled' in min_m2 and 'value=""' in min_m2
+    bedrooms = html.split('id="spBedrooms"')[1].split("</fieldset>")[0]
+    assert 'class="text-red-500" aria-hidden="true" data-profile-mark>*</span>' in bedrooms
+    assert ('class="text-xs text-gray-500 mt-1 hidden" data-bedrooms-optional>'
+            'Opcional para terrenos, suelos, parcelas y locales</p>') in bedrooms
+    assert 'aria-describedby="spBedroomsHelp"' in html
+    # Ayuda D8 en el paso Perfil
+    assert D8_HELP in html
+
+
+def test_formulario_tipos_sin_dormitorios_perfil_de_local(env):
+    _local_prop(env)
+    _complete_profile(env, property_type="Local comercial", property_types=["Local comercial"],
+                      max_price=None, min_price=50000, max_bedrooms=None, min_m2=100, max_m2=500)
+    alert = _property_alert(env, "ana", "ana")
+    _add_follow_up(env, env.users["ana"], alert, "SIN_RESPUESTA")
+    _, html = _detail(env, env.users["ana"], alert, step="profile")
+
+    # Regla relajada al pintar: precio máximo sin `required`, dormitorios sin asterisco
+    # (con la ayuda «Opcional…») y m² visibles con los valores guardados (enteros)
+    assert "required" not in _input_tag(html, "spMaxPrice")
+    assert "data-profile-min" in _input_tag(html, "spMaxPrice")    # el JS lo vuelve a exigir si cambia el tipo
+    assert _m2_tag(html, "sp") == '<div id="spM2" class="sm:col-span-2" data-m2-fields data-m2-error="spM2Error">'
+    min_m2, max_m2 = _input_tag(html, "spMinM2"), _input_tag(html, "spMaxM2")
+    assert 'name="min_m2" value="100"' in min_m2 and 'inputmode="numeric" disabled' not in min_m2
+    assert 'name="max_m2" value="500"' in max_m2
+    assert "Superficie construida o, si falta, útil" in html
+    assert "El mínimo de m² no puede ser mayor que el máximo" in html
+    bedrooms = html.split('id="spBedrooms"')[1].split("</fieldset>")[0]
+    assert 'class="text-red-500 hidden" aria-hidden="true" data-profile-mark>*</span>' in bedrooms
+    assert ('class="text-xs text-gray-500 mt-1" data-bedrooms-optional>'
+            'Opcional para terrenos, suelos, parcelas y locales</p>') in bedrooms
+    assert 'aria-describedby="spBedroomsOptional"' in html
+
+
+def test_ayuda_d8_sin_perfil_y_en_la_ficha_del_comprador(env):
+    from app.web.routes.alerts import buyer_detail
+    _local_prop(env)
+    alert = _property_alert(env, "ana", "ana")
+    _add_follow_up(env, env.users["ana"], alert, "SIN_RESPUESTA")
+    _, html = _detail(env, env.users["ana"], alert)
+    assert D8_HELP in html                                          # paso Perfil (_search_steps.html)
+    assert D8_HELP + "." in html                                    # modal de seguimiento (detail.html)
+    # Sin perfil: ningún tipo marcado, m² ocultos y regla normal
+    assert "hidden" in _m2_tag(html, "sp") and " required " in _input_tag(html, "spMaxPrice")
+
+    request = _request(env, env.admin, f"/buyers/{env.buyer.id}")
+    response = asyncio.run(buyer_detail(env.buyer.id, request, tab="criteria", db=env.db))
+    page = response.body.decode("utf-8")
+    assert D8_HELP in page
+    assert re.search(r'name="property_types" value="Local comercial"[^>]*data-no-bedrooms="1"', page)
+    assert 'data-price-min data-price-error="bcPriceError"' in page and 'id="bcM2"' in page
+
+
+def test_js_del_perfil_conoce_los_tipos_sin_dormitorios():
+    source = (BACKEND / "app" / "static" / "js" / "search-profile.js").read_text(encoding="utf-8")
+    for text in ("data-no-bedrooms", "function relaxedRule(root)", "function m2Applies(root)",
+                 "[data-m2-fields]", "data-m2-error", "[data-price-min]", "data-price-error",
+                 "[data-bedrooms-optional]", "'min_m2', 'max_m2'", "if (relaxedRule(root)) continue;",
+                 "target.name !== 'property_types'"):
+        assert text in source, text
+
+
+# ---------------------------------------------------------------------------
 # Formulario de propiedad: ayuda "Provincia (según CP)" (sin campo nuevo)
 # ---------------------------------------------------------------------------
 

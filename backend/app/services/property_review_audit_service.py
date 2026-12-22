@@ -157,6 +157,18 @@ def reasons_not_matching(criteria, prop) -> list:
         reasons.append(f"Dormitorios: {_num(prop.num_dormitorios)} y el perfil pide al menos {criteria.min_bedrooms}")
     if criteria.max_bedrooms is not None and not buyer_matching._at_most(prop.num_dormitorios, criteria.max_bedrooms):
         reasons.append(f"Dormitorios: {_num(prop.num_dormitorios)} y el perfil pide como máximo {criteria.max_bedrooms}")
+    # Superficie (PLAN_PERFIL_TERRENOS_LOCALES.md, D4): construidos o, si
+    # faltan, útiles (`buyer_matching.property_surface`); sin dato no cumple.
+    # Solo cuentan con algún tipo del grupo sin dormitorios (`profile_m2`, D3)
+    min_m2, max_m2 = buyer_matching.profile_m2(criteria)
+    if min_m2 is not None or max_m2 is not None:
+        surface = buyer_matching.property_surface(prop)
+        surface_text = (buyer_matching.format_m2(surface) if surface is not None
+                        else "sin dato (ni construidos ni útiles)")
+        if min_m2 is not None and not buyer_matching._at_least(surface, min_m2):
+            reasons.append(f"Superficie: {surface_text} por debajo del mínimo {buyer_matching.format_m2(min_m2)}")
+        if max_m2 is not None and not buyer_matching._at_most(surface, max_m2):
+            reasons.append(f"Superficie: {surface_text} supera el máximo {buyer_matching.format_m2(max_m2)}")
     if criteria.min_bathrooms is not None and not buyer_matching._at_least(prop.num_banos_aseos, criteria.min_bathrooms):
         reasons.append(f"Baños: {_num(prop.num_banos_aseos)} y el perfil pide al menos {criteria.min_bathrooms}")
     if criteria.elevator is True and not buyer_matching._at_least(prop.num_ascensores, 1):

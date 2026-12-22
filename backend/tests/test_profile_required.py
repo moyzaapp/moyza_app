@@ -579,3 +579,160 @@ def test_listado_chip_sin_perfil_solo_admin(env):
     response = page(env.admin)
     assert response.context["profile_missing_ids"] == set()
     assert "Sin perfil" not in response.body.decode("utf-8")
+
+
+# ---------------------------------------------------------------------------
+# Terrenos, suelos, parcelas y locales: sin dormitorios, precio mín. o máx.
+# y m² opcionales (PLAN_PERFIL_TERRENOS_LOCALES.md, D2, D3 y D8)
+# ---------------------------------------------------------------------------
+
+LAND_OK = {"property_types": ["Terreno"], "min_price": 50000, "cities": ["Jaen"]}
+
+
+@pytest.mark.parametrize("fields, missing", [
+    ({"property_types": ["Terreno"]}, ["precio (mín. o máx.)", "población"]),
+    (dict(LAND_OK, min_price=None), ["precio (mín. o máx.)"]),
+    (dict(LAND_OK, min_price=0, max_price=0), ["precio (mín. o máx.)"]),
+    (LAND_OK, []),                                                    # solo el mínimo, sin dormitorios
+    (dict(LAND_OK, min_price=None, max_price=200000), []),            # solo el máximo
+    (dict(LAND_OK, property_types=["Local comercial", "Parcela"]), []),
+    (dict(LAND_OK, property_type="Local", property_types=None), []),  # perfil del tipo único
+    # Dormitorios guardados no molestan (D6)
+    (dict(LAND_OK, min_bedrooms=1), []),
+    # Mezcla (Piso + Local): regla normal, con dormitorios y precio máximo
+    (dict(LAND_OK, property_types=["Piso", "Local"]), ["precio máximo", "dormitorios"]),
+    (dict(LAND_OK, property_types=["Piso", "Local"], max_price=200000, max_bedrooms=3), []),
+])
+@pytest.mark.parametrize("created_at", [None, AFTER_CUTOFF])
+def test_regla_relajada_para_terrenos_y_locales(cutoff, fields, missing, created_at):
+    from app.models.buyer_search_criteria import BuyerSearchCriteria
+    criteria = BuyerSearchCriteria(created_at=created_at, **fields)
+    assert buyer_matching.missing_profile_fields(criteria) == missing
+    assert buyer_matching.profile_is_complete(criteria) is (not missing)
+
+
+def test_regla_relajada_y_zona(cutoff):
+    """La zona sigue exigiéndose igual con el árbol (D2: tipo, población y zona no cambian)."""
+    from app.models.buyer_search_criteria import BuyerSearchCriteria
+    tree = {"España": {"Jaén": {"Jaen": ["Centro"]}}}
+    criteria = BuyerSearchCriteria(**LAND_OK)
+    assert buyer_matching.missing_profile_fields(criteria, tree) == ["zona"]
+    assert buyer_matching.missing_profile_fields(criteria, tree, zones_all=True) == []
+
+
+def test_regla_antigua_sin_variante_relajada(cutoff):
+    """Perfiles anteriores al corte: tipo + precio máximo + ubicación, también para un Terreno."""
+    from app.models.buyer_search_criteria import BuyerSearchCriteria
+    criteria = BuyerSearchCriteria(created_at=BEFORE_CUTOFF, **LAND_OK)
+    assert buyer_matching.missing_profile_fields(criteria) == ["precio máximo"]
+    criteria.max_price = 200000
+    assert buyer_matching.missing_profile_fields(criteria) == []
+
+
+@pytest.mark.parametrize("low, high, error", [
+    ("600", "500", True), ("500", "500", False), ("500", "", False), ("", "500", False),
+    (None, None, False), ("500.5", "500", True),
+])
+def test_rango_de_m2(low, high, error):
+    """D3: mín. > máx. es error, como los dormitorios."""
+    expected = buyer_matching.M2_RANGE_ERROR if error else None
+    assert buyer_matching.m2_range_error(low, high) == expected
+    assert buyer_matching.M2_RANGE_ERROR == "El mínimo de m² no puede ser mayor que el máximo"
+
+
+LAND_FORM = dict(CONTACT_PROFILE, property_type="Terreno", max_price="", min_price="50000", max_bedrooms="")
+
+
+def test_paso_perfil_terreno_sin_dormitorios_guarda_y_queda_completo(env):
+    alert = _property_alert(env, "ana", "ana")
+    response = _save_profile(env, env.users["ana"], alert, form=dict(LAND_FORM, min_m2="500", max_m2="1000"))
+    assert response.headers["location"] == f"/alerts/{alert.id}?step=proposal"
+    assert "registrado como «Contactado»" in _flash(response)["message"]
+    criteria = _criteria(env)
+    assert criteria.property_types == ["Terreno"]
+    assert (criteria.min_bedrooms, criteria.max_bedrooms, criteria.max_price) == (None, None, None)
+    assert (float(criteria.min_m2), float(criteria.max_m2)) == (500, 1000)
+    assert buyer_matching.profile_is_complete(criteria)
+    [follow_up] = _reload(env, alert).follow_ups
+    assert follow_up.notes == "Perfil de búsqueda: Terreno · Centro, Jaen · 500-1.000 m² · ≥ 50.000 €."
+
+
+def test_paso_perfil_terreno_sin_precio_no_guarda(env):
+    alert = _property_alert(env, "ana", "ana")
+    response = _save_profile(env, env.users["ana"], alert, form=dict(LAND_FORM, min_price=""))
+    assert response.headers["location"] == f"/alerts/{alert.id}{PROFILE_STEP}"
+    assert _flash(response) == {"category": "error", "message": "Faltan datos del perfil: precio (mín. o máx.)"}
+    assert _criteria(env) is None
+
+
+def test_m2_minimo_mayor_que_el_maximo_no_guarda(env):
+    alert = _property_alert(env, "ana", "ana")
+    form = dict(LAND_FORM, min_m2="1000", max_m2="500")
+    response = _save_profile(env, env.users["ana"], alert, form=form)
+    assert response.headers["location"] == f"/alerts/{alert.id}{PROFILE_STEP}"
+    assert _flash(response) == {"category": "error", "message": buyer_matching.M2_RANGE_ERROR}
+    # Contactado, igual
+    response = _add_follow_up(env, env.users["ana"], alert, "CONTACTADO", form=form)
+    assert response.headers["location"] == f"/alerts/{alert.id}{PROFILE_STEP}"
+    assert _flash(response) == {"category": "error", "message": buyer_matching.M2_RANGE_ERROR}
+    assert _criteria(env) is None and _reload(env, alert).follow_ups == []
+
+
+def test_piso_con_m2_enviados_guarda_null_y_no_valida_el_rango(env):
+    """D3: sin tipos del grupo los m² no se guardan; un rango oculto mal puesto no bloquea."""
+    alert = _property_alert(env, "ana", "ana")
+    response = _save_profile(env, env.users["ana"], alert,
+                             form=dict(CONTACT_PROFILE, min_m2="1000", max_m2="500"))
+    assert response.headers["location"] == f"/alerts/{alert.id}?step=proposal"
+    criteria = _criteria(env)
+    assert (criteria.min_m2, criteria.max_m2) == (None, None)
+
+
+def test_contactado_con_terreno_sin_dormitorios(env):
+    alert = _property_alert(env, "ana", "ana")
+    response = _add_follow_up(env, env.users["ana"], alert, "CONTACTADO", form=dict(LAND_FORM, min_m2="500"))
+    assert _flash(response)["category"] == "success"
+    criteria = _criteria(env)
+    assert criteria.property_types == ["Terreno"] and float(criteria.min_m2) == 500
+    assert buyer_matching.profile_is_complete(criteria)
+
+
+def _save_buyer_profile_m2(env, form):
+    """Ficha del comprador con los m² como parámetros `Form` (la ruta los declara)."""
+    from app.web.routes.alerts import save_search_criteria
+    fields = {k: form.get(k) for k in ("agent_id", "property_type", "business_type", "min_price", "max_price",
+                                       "min_bedrooms", "max_bedrooms", "min_m2", "max_m2", "min_bathrooms",
+                                       "elevator", "garage", "terrace", "notes")}
+    request = _request(env, env.admin, f"/buyers/{env.buyer.id}/search-criteria", "POST", form=form)
+    return asyncio.run(save_search_criteria(env.buyer.id, request, db=env.db, **fields))
+
+
+def test_ficha_del_comprador_terreno_con_m2(env):
+    form = dict(LAND_FORM, business_type="Venta", min_m2="500", max_m2="")
+    response = _save_buyer_profile_m2(env, form)
+    assert _flash(response) == {"category": "success", "message": "Perfil de búsqueda guardado"}
+    criteria = _criteria(env)
+    assert float(criteria.min_m2) == 500 and criteria.max_m2 is None
+    assert criteria.min_bedrooms is None and criteria.max_bedrooms is None
+
+
+def test_ficha_del_comprador_m2_fuera_de_rango_no_guarda(env):
+    response = _save_buyer_profile_m2(env, dict(LAND_FORM, business_type="Venta", min_m2="900", max_m2="100"))
+    assert response.headers["location"] == f"/buyers/{env.buyer.id}?tab=criteria"
+    assert _flash(response) == {"category": "error", "message": buyer_matching.M2_RANGE_ERROR}
+    assert _criteria(env) is None
+
+
+def test_ficha_del_comprador_piso_con_m2_guarda_null(env):
+    response = _save_buyer_profile_m2(env, dict(CONTACT_PROFILE, business_type="Venta", min_m2="500"))
+    assert _flash(response)["category"] == "success"
+    assert _criteria(env).min_m2 is None
+
+
+def test_los_m2_cuentan_como_dato_del_perfil():
+    from app.web.routes.alerts import PROFILE_TEXT_FIELDS, _profile_values_present
+    assert {"min_m2", "max_m2"} <= set(PROFILE_TEXT_FIELDS)
+    empty = {name: None for name in (*PROFILE_TEXT_FIELDS, "province", "notes")}
+    empty.update(zones=[], cities=[])
+    assert not _profile_values_present(empty)
+    assert _profile_values_present(dict(empty, min_m2="500"))

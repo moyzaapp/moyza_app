@@ -29,11 +29,13 @@
 
         {# Sin filtro (filtro == ''): toda la cartera, chip gris (PLAN_CARTERA_COMPLETA_LISTADO.md D1).
            «Quitar filtro» con cualquier tarjeta marcada vuelve a toda la cartera (D2). #}
+        {# Marcas manuales (PLAN_PROPIEDADES_MARCAS_GARAJE_CUOTAS.md D4): etiqueta de `PropertyFlag` #}
+        {% set flag_filter = (property_flags or []) | selectattr('filter', 'equalto', filtro) | first %}
         <div class="mt-3 flex flex-wrap items-center gap-2 text-xs sm:text-sm">
             <span class="text-gray-500">Mostrando:</span>
             <span class="px-3 py-1 rounded-full font-medium
-                {% if filtro == 'activas' %}bg-green-100 text-green-700{% elif filtro == 'revision' %}bg-violet-100 text-violet-800{% elif filtro == 'sin_agente' %}bg-amber-100 text-amber-800{% elif filtro == 'off_market' %}bg-blue-100 text-blue-800{% else %}bg-gray-200 text-gray-700{% endif %}">
-                {{ {'': 'Toda la cartera', 'activas': 'Activas disponibles', 'revision': 'Por revisar', 'sin_agente': 'Sin agente', 'off_market': 'Off-market'}.get(filtro, 'No disponibles') }}
+                {% if filtro == 'activas' %}bg-green-100 text-green-700{% elif filtro == 'revision' %}bg-violet-100 text-violet-800{% elif filtro == 'sin_agente' %}bg-amber-100 text-amber-800{% elif filtro == 'off_market' or flag_filter %}bg-blue-100 text-blue-800{% else %}bg-gray-200 text-gray-700{% endif %}">
+                {{ flag_filter.label if flag_filter else {'': 'Toda la cartera', 'activas': 'Activas disponibles', 'revision': 'Por revisar', 'sin_agente': 'Sin agente', 'off_market': 'Off-market'}.get(filtro, 'No disponibles') }}
                 · {{ properties | length }}
             </span>
             {% if filtro %}<a href="/properties" class="text-gray-500 hover:text-gray-800 hover:underline underline-offset-2">Quitar filtro</a>{% endif %}
@@ -105,7 +107,7 @@
                     {% set web_url = property | public_url %}
                     <div class="flex items-center gap-2">
                         <div class="flex flex-col min-w-0 flex-1">
-                            <span>{{ property.title }}{% if property.is_off_market %} {{ ui.badge("Off-market", "blue", extra="ml-1 whitespace-nowrap") }}{% endif %}</span>
+                            <span>{{ property.title }}{% if property.is_off_market %} {{ ui.badge("Off-market", "blue", extra="ml-1 whitespace-nowrap") }}{% endif %}{% for flag in property_flags or [] %}{% if property[flag.name] %} {{ ui.badge(flag.badge, "blue", extra="ml-1 whitespace-nowrap") }}{% endif %}{% endfor %}</span>
                             {# Revisión de la propiedad nueva: solo mientras no esté revisada #}
                             {% if property.review and property.review.status in ('pending', 'issues', 'fixed') and property.status == 'Activa' %}<div class="mt-1"><a href="/properties/{{ property.id }}#revision" class="inline-block whitespace-nowrap">{{ ui.status_badge("review", property.review.status) }}</a></div>{% endif %}
                             {# Vista unificada con varias empresas: de qué empresa es (fase D) #}
@@ -325,6 +327,8 @@
                     No hay propiedades sin agente
                     {% elif filtro == 'off_market' %}
                     No hay propiedades off-market
+                    {% elif flag_filter %}
+                    No hay propiedades con {{ flag_filter.label | lower }}
                     {% elif filtro == 'no_disponible' %}
                     No hay propiedades marcadas como "No disponible" en el estado del inmueble
                     {% elif filtro == 'activas' %}

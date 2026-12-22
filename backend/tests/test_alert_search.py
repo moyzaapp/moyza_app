@@ -417,7 +417,7 @@ def test_guardar_perfil_desde_la_alerta(env):
     later = _property_alert(env, "ana", "ana", created_at=T0 + timedelta(hours=1))
     assert alert_view.get_locked_alert_ids(env.agents["ana"].id, env.db, env.moyza.id) == {later.id}
 
-    # Perfil antiguo con m²: se conserva, pero ya no se edita ni filtra
+    # Perfil antiguo con m² (de antes de quitarlos del perfil)
     env.db.add(BuyerSearchCriteria(buyer_id=env.buyer.id, min_m2=300, business_type="Alquiler"))
     env.db.commit()
 
@@ -439,7 +439,9 @@ def test_guardar_perfil_desde_la_alerta(env):
     assert criteria.zones == ["Centro"] and criteria.cities == ["Jaen"]
     assert (criteria.min_bedrooms, criteria.max_bedrooms, criteria.min_bathrooms) == (2, 3, 1)
     assert float(criteria.max_price) == 150000 and criteria.notes == "Con terraza"
-    assert float(criteria.min_m2) == 300
+    # PLAN_PERFIL_TERRENOS_LOCALES.md (D3): un perfil sin terrenos, suelos, parcelas
+    # ni locales guarda los m² como NULL (antes se conservaban sin usarse)
+    assert criteria.min_m2 is None and criteria.max_m2 is None
 
     # Ya no CALIFICADO (PLAN_RECORDATORIO_SIN_RESPUESTA.md §3.3). La primera vez que
     # el perfil queda completo es «Contactado»; las ediciones, «Perfil guardado»
@@ -726,12 +728,16 @@ def test_detalle_tres_pasos_perfil_sin_m2_sugerencias_y_cambio(env):
     for label in ("1. Contactar", "2. Perfil", "3. Propuesta", "Búsqueda general", "Registrar seguimiento"):
         assert label in html, label
 
-    # Perfil: formulario inline sin m², con la operación de la alerta precargada y
-    # editable (PLAN_PERFIL_UBICACION.md: si cambia, cambia la de la alerta)
+    # Perfil: formulario inline con la operación de la alerta precargada y editable
+    # (PLAN_PERFIL_UBICACION.md: si cambia, cambia la de la alerta). Los m² solo
+    # salen con terrenos, suelos, parcelas o locales (PLAN_PERFIL_TERRENOS_LOCALES.md):
+    # sin tipo marcado, el bloque va oculto y deshabilitado
     response, html = _detail(env, env.users["ana"], alert, step="profile")
     assert f'action="/alerts/{alert.id}/search-profile"' in html
     assert "Guardar perfil y ver propiedades" in html
-    assert 'name="min_m2"' not in html and 'name="max_m2"' not in html and "m²" not in html
+    assert '<div id="spM2" class="sm:col-span-2 hidden" data-m2-fields' in html
+    assert ('id="spMinM2" name="min_m2" value="" placeholder="–"  min="0" step="1" inputmode="numeric" disabled'
+            in html)
     assert '<select name="business_type" id="spBusinessType" required' in html
     assert '<option value="Venta" selected>Venta</option>' in html
     assert "Si la cambias, cambia la operación de la alerta" in html
@@ -789,7 +795,11 @@ def test_ficha_del_comprador_sin_m2_y_con_busqueda(env):
         response = asyncio.run(buyer_detail(env.buyer.id, request, tab=tab, db=env.db))
         html = response.body.decode("utf-8")
         assert response.status_code == 200
-        assert 'name="min_m2"' not in html and "m²" not in html
+        # m² antiguos de un perfil sin terrenos ni locales: ni en el formulario (oculto,
+        # vacío) ni en el resumen (PLAN_PERFIL_TERRENOS_LOCALES.md, D3)
+        assert 'name="min_m2" value="300"' not in html and "300 m²" not in html
+        if 'name="min_m2"' in html:
+            assert '<div id="bcM2" class="sm:col-span-2 hidden" data-m2-fields' in html
         assert "Búsqueda general" in html
         # El perfil con m² antiguo ya no filtra: las tres de Venta de MOYZA y la de MOES
         # (PLAN_SUGERENCIAS_MULTIEMPRESA.md)

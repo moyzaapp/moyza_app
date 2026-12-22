@@ -19,6 +19,11 @@ PLAN_PERFIL_OBLIGATORIO.md también las creadas con referencia):
     los perfiles temporales sin `created_at` con los que las rutas validan lo
     que llega del formulario: así el formulario exige SIEMPRE los mínimos
     nuevos al guardar, también al editar un perfil antiguo.
+    Variante relajada (PLAN_PERFIL_TERRENOS_LOCALES.md, D2): si TODOS los
+    tipos marcados son terrenos, suelos, parcelas o locales
+    (`types_without_bedrooms`, grupo `PropertyTypeGroup`), los dormitorios no
+    se exigen y el precio pide mín. o máx. (al menos uno, mayor que 0;
+    etiqueta `PRICE_ANY_LABEL`). Con mezcla (Piso + Local), la regla normal.
   · Regla antigua (PLAN_PERFIL_UBICACION.md, decisión 4): tipo + precio
     máximo + ubicación (provincia, o al menos una población o una zona). Solo
     para perfiles guardados con `created_at` anterior al corte: no pasan a
@@ -47,11 +52,17 @@ PLAN_PERFIL_OBLIGATORIO.md también las creadas con referencia):
   cada perfil, PLAN_COMPRADORES_COMPATIBLES_PROPIEDAD_NUEVA.md §4.1). Réplica
   en Python de `_matching_filters`: si cambia uno, cambia el otro (lo vigila
   el test cruzado).
-  La superficie (m²) ya no filtra: salió del perfil en toda la app (decisión
-  cerrada 5); las columnas `min_m2` / `max_m2` se conservan sin usarse.
+- Superficie (PLAN_PERFIL_TERRENOS_LOCALES.md, D3/D4): `min_m2` / `max_m2`
+  son opcionales y solo se guardan si algún tipo marcado es del grupo sin
+  dormitorios (`m2_applies`; si no, quedan NULL y no filtran). Filtran contra
+  la superficie de la propiedad = `m2_construidos` o, si es NULL,
+  `m2_utiles` (`property_surface`); sin ninguna de las dos la propiedad no
+  cumple. Las tres copias del cruce y el resumen leen los m² con
+  `profile_m2`, que los ignora si el perfil no tiene ningún tipo del grupo
+  (m² antiguos guardados en perfiles de Piso). Mín. > máx. → `m2_range_error`.
 - `apply_profile`: vuelca los campos del formulario del perfil en el
-  `BuyerSearchCriteria` (mismo parseo para la ficha y para la alerta). No
-  toca `min_m2` / `max_m2`.
+  `BuyerSearchCriteria` (mismo parseo para la ficha y para la alerta),
+  también los m² (D3).
 - Ascensor (PLAN_PERFIL_ZONAS.md, fase C): `elevator` NULL = indiferente,
   True = con ascensor (`num_ascensores >= 1`), False = sin ascensor
   (`num_ascensores` 0 o vacío). En el formulario es un select opcional
@@ -65,7 +76,8 @@ PLAN_PERFIL_OBLIGATORIO.md también las creadas con referencia):
   garaje). Select opcional de dos opciones (`TerracePreference`: "" / "yes";
   `parse_terrace`, `terrace_value`).
 - `criteria_summary`: resumen corto para listados, notas y cabeceras
-  ("Piso · Jaén · 2-3 dorm · ≤ 150.000 €").
+  ("Piso · Jaén · 2-3 dorm · ≤ 150.000 €"; con m², "Terreno · Jaén ·
+  ≥ 500 m² · ≥ 50.000 €", D5).
 """
 from datetime import datetime
 from typing import Iterable, Optional
@@ -76,7 +88,14 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 from app.core import business_calendar as bc
 from app.core import geo
 from app.core.config import settings
-from app.core.constants import BusinessType, ElevatorPreference, GaragePreference, PropertyStatus, TerracePreference
+from app.core.constants import (
+    BusinessType,
+    ElevatorPreference,
+    GaragePreference,
+    PropertyStatus,
+    PropertyTypeGroup,
+    TerracePreference,
+)
 from app.models.buyer_search_criteria import BuyerSearchCriteria
 from app.models.company import Company
 from app.models.property import Property
@@ -97,6 +116,9 @@ SUMMARY_MAX_PLACES = 2
 # marcada tiene zonas (ZONE_LABEL, va la última).
 PROFILE_MINIMUM_LABELS = ("tipo de inmueble", "precio máximo", "dormitorios", "población")
 ZONE_LABEL = "zona"
+# Precio en la regla relajada de terrenos, suelos, parcelas y locales
+# (PLAN_PERFIL_TERRENOS_LOCALES.md, D2/D8): basta el mínimo o el máximo
+PRICE_ANY_LABEL = "precio (mín. o máx.)"
 # Regla antigua (perfiles anteriores a `settings.PROFILE_MINIMUMS_SINCE`)
 LEGACY_PROFILE_MINIMUM_LABELS = ("tipo de inmueble", "precio máximo", "ubicación")
 
@@ -150,6 +172,46 @@ def zone_required(criteria: Optional[BuyerSearchCriteria], geo_tree: dict) -> bo
     return any(zones_by_city.get(city) for city in (criteria.cities or []) if city)
 
 
+def types_without_bedrooms(types) -> bool:
+    """¿Todos los tipos son terrenos, suelos, parcelas o locales? (PLAN_PERFIL_TERRENOS_LOCALES.md, D2)
+
+    Lista vacía → False (sin tipo no hay regla relajada). Con mezcla (Piso +
+    Local) → False: se aplica la regla normal.
+    """
+    types = [t for t in (types or []) if t and str(t).strip()]
+    return bool(types) and all(PropertyTypeGroup.without_bedrooms(t) for t in types)
+
+
+def m2_applies(types) -> bool:
+    """¿Algún tipo es del grupo sin dormitorios? Entonces el perfil admite m² (PLAN_PERFIL_TERRENOS_LOCALES.md, D3).
+
+    También con mezcla (Piso + Local). Sin ningún tipo del grupo, los m² no
+    se guardan (`apply_profile` los deja en NULL).
+    """
+    return any(PropertyTypeGroup.without_bedrooms(t) for t in (types or []))
+
+
+def profile_m2(criteria: Optional[BuyerSearchCriteria]) -> tuple:
+    """(mín., máx.) de m² que cuentan en el perfil: solo si `m2_applies` (PLAN_PERFIL_TERRENOS_LOCALES.md, D3/D4).
+
+    ÚNICA lectura de `min_m2` / `max_m2` para el cruce (`_matching_filters`,
+    `criteria_matches_property`, `property_review_audit_service`) y el
+    resumen. Sin ningún tipo del grupo sin dormitorios devuelve (None, None):
+    así los m² que quedaron guardados en perfiles antiguos (antes de la
+    decisión cerrada 5 de PLAN_ALERTA_SIN_REFERENCIA, columnas conservadas
+    sin usarse) no empiezan a filtrar a un Piso de golpe; «un valor oculto
+    nunca filtra».
+    """
+    if criteria is None or not m2_applies(profile_types(criteria)):
+        return None, None
+    return criteria.min_m2, criteria.max_m2
+
+
+def _positive(value) -> bool:
+    """Precio dado y mayor que 0 (un 0 o un vacío no cuentan como precio)."""
+    return value is not None and value > 0
+
+
 def missing_profile_fields(criteria: Optional[BuyerSearchCriteria], geo_tree: Optional[dict] = None,
                            zones_all: bool = False) -> list:
     """Mínimos del perfil que faltan, en el orden de los mensajes (vacío = completo).
@@ -162,8 +224,13 @@ def missing_profile_fields(criteria: Optional[BuyerSearchCriteria], geo_tree: Op
       alguna población marcada tiene zonas y no hay ninguna zona concreta ni
       `zones_all` ("Todas" marcada a propósito). Sin `geo_tree` (perfil ya
       guardado), una lista de zonas vacía se lee como "Todas".
+      Variante relajada (PLAN_PERFIL_TERRENOS_LOCALES.md, D2): si todos los
+      tipos marcados son del grupo sin dormitorios (`types_without_bedrooms`),
+      los dormitorios no se exigen y el precio falta solo si no hay ni mínimo
+      ni máximo mayor que 0 (etiqueta `PRICE_ANY_LABEL`). El orden de los
+      mensajes no cambia (tipo, precio, dormitorios, población, zona).
     - Antigua (perfiles guardados antes del corte): tipo + precio máximo +
-      ubicación (`has_location`).
+      ubicación (`has_location`). Sin variante relajada.
     Baños, precio mínimo e imprescindibles son opcionales (los dormitorios
     solo cuentan en la regla nueva, PLAN_PERFIL_ZONAS.md fase B).
     Sin perfil, faltan todos los de la regla nueva (la zona no: depende de la
@@ -172,17 +239,22 @@ def missing_profile_fields(criteria: Optional[BuyerSearchCriteria], geo_tree: Op
     if criteria is None:
         return list(PROFILE_MINIMUM_LABELS)
     new_rule = uses_new_minimums(criteria)
+    types = profile_types(criteria)
+    relaxed = new_rule and types_without_bedrooms(types)
     missing = []
-    if not profile_types(criteria):
+    if not types:
         missing.append(PROFILE_MINIMUM_LABELS[0])
-    if criteria.max_price is None or criteria.max_price <= 0:
+    if relaxed:
+        if not (_positive(criteria.min_price) or _positive(criteria.max_price)):
+            missing.append(PRICE_ANY_LABEL)
+    elif not _positive(criteria.max_price):
         missing.append(PROFILE_MINIMUM_LABELS[1])
     if not new_rule:
         if not has_location(criteria):
             missing.append(LEGACY_PROFILE_MINIMUM_LABELS[2])
         return missing
     bedrooms_label, city_label = PROFILE_MINIMUM_LABELS[2:]
-    if criteria.min_bedrooms is None and criteria.max_bedrooms is None:
+    if not relaxed and criteria.min_bedrooms is None and criteria.max_bedrooms is None:
         missing.append(bedrooms_label)
     if not any(city for city in (criteria.cities or [])):
         missing.append(city_label)
@@ -214,6 +286,25 @@ def bedrooms_range_error(min_bedrooms, max_bedrooms) -> Optional[str]:
     low, high = to_int(min_bedrooms), to_int(max_bedrooms)
     if low is not None and high is not None and low > high:
         return BEDROOMS_RANGE_ERROR
+    return None
+
+
+M2_RANGE_ERROR = "El mínimo de m² no puede ser mayor que el máximo"
+
+
+def m2_range_error(min_m2, max_m2) -> Optional[str]:
+    """Error si llegan los dos m² y el mínimo supera al máximo (PLAN_PERFIL_TERRENOS_LOCALES.md, D3).
+
+    Igual que `bedrooms_range_error`: valores crudos del formulario; iguales =
+    superficie exacta, válido. Se parsean con `to_decimal`, el mismo parseo con
+    el que los guarda `apply_profile` (el formulario pide enteros, pero así
+    un «500.5» no se cuela sin comparar). Las rutas solo lo comprueban si
+    `m2_applies` (sin tipo del grupo los m² no se guardan ni filtran: un
+    valor oculto no debe bloquear el guardado).
+    """
+    low, high = to_decimal(min_m2), to_decimal(max_m2)
+    if low is not None and high is not None and low > high:
+        return M2_RANGE_ERROR
     return None
 
 
@@ -352,6 +443,15 @@ def _matching_filters(query, criteria: BuyerSearchCriteria, company_id: Optional
         query = query.filter(Property.num_dormitorios >= criteria.min_bedrooms)
     if criteria.max_bedrooms is not None:
         query = query.filter(Property.num_dormitorios <= criteria.max_bedrooms)
+    # Superficie (PLAN_PERFIL_TERRENOS_LOCALES.md, D4): construidos o, si
+    # faltan, útiles; sin ninguno de los dos la propiedad no cumple (NULL).
+    # Solo con algún tipo del grupo sin dormitorios (`profile_m2`, D3)
+    min_m2, max_m2 = profile_m2(criteria)
+    surface = func.coalesce(Property.m2_construidos, Property.m2_utiles)
+    if min_m2 is not None:
+        query = query.filter(surface >= min_m2)
+    if max_m2 is not None:
+        query = query.filter(surface <= max_m2)
     if criteria.min_bathrooms is not None:
         query = query.filter(Property.num_banos_aseos >= criteria.min_bathrooms)
     # Ascensor (PLAN_PERFIL_ZONAS.md, fase C): indiferente (NULL) no filtra
@@ -379,6 +479,9 @@ def _matching_filters(query, criteria: BuyerSearchCriteria, company_id: Optional
 # cruzado de tests/test_criteria_matches_property.py compara las dos sobre la
 # base de datos y lo detecta. Las comparaciones con NULL siguen a SQL: un dato
 # vacío de la propiedad nunca cumple un filtro (salvo «sin ascensor»).
+# Desde PLAN_PERFIL_TERRENOS_LOCALES.md (D4) hay una condición más en las dos:
+# la superficie (`coalesce(m2_construidos, m2_utiles)` ↔ `property_surface`)
+# contra `min_m2` / `max_m2`.
 
 def _sql_trim(value) -> str:
     """`trim()` de PostgreSQL: solo quita espacios (no tabuladores ni saltos)."""
@@ -412,6 +515,15 @@ def _at_most(value, maximum) -> bool:
     return value is not None and value <= maximum
 
 
+def property_surface(prop):
+    """Superficie de la propiedad para el perfil: construidos o, si es None, útiles (PLAN_PERFIL_TERRENOS_LOCALES.md, D4).
+
+    Réplica de `coalesce(m2_construidos, m2_utiles)` de `_matching_filters`;
+    la usa también `property_review_audit_service` (motivos). None si no hay ninguna.
+    """
+    return prop.m2_construidos if prop.m2_construidos is not None else prop.m2_utiles
+
+
 def criteria_matches_property(criteria: BuyerSearchCriteria, prop) -> bool:
     """¿Encaja `prop` con el perfil? Mismo resultado que `prop in matching_properties(criteria)`.
 
@@ -419,8 +531,10 @@ def criteria_matches_property(criteria: BuyerSearchCriteria, prop) -> bool:
     empresas): activa y con captador, ubicación en cascada (país vacío =
     España, provincia por el prefijo del CP recortado, poblaciones y zonas por
     igualdad exacta, lista vacía = todas), tipos (`profile_types`, también el
-    `property_type` antiguo), operación, precio, dormitorios, baños, ascensor
-    (NULL = sin), garaje (sin dato = sin garaje) y terraza (sin dato = sin terraza).
+    `property_type` antiguo), operación, precio, dormitorios, superficie
+    (`property_surface`: construidos o útiles; sin dato no cumple,
+    PLAN_PERFIL_TERRENOS_LOCALES.md D4), baños, ascensor (NULL = sin), garaje
+    (sin dato = sin garaje) y terraza (sin dato = sin terraza).
     """
     if criteria is None or prop is None:
         return False
@@ -449,6 +563,11 @@ def criteria_matches_property(criteria: BuyerSearchCriteria, prop) -> bool:
     if criteria.min_bedrooms is not None and not _at_least(prop.num_dormitorios, criteria.min_bedrooms):
         return False
     if criteria.max_bedrooms is not None and not _at_most(prop.num_dormitorios, criteria.max_bedrooms):
+        return False
+    min_m2, max_m2 = profile_m2(criteria)
+    if min_m2 is not None and not _at_least(property_surface(prop), min_m2):
+        return False
+    if max_m2 is not None and not _at_most(property_surface(prop), max_m2):
         return False
     if criteria.min_bathrooms is not None and not _at_least(prop.num_banos_aseos, criteria.min_bathrooms):
         return False
@@ -762,6 +881,8 @@ def apply_profile(
     max_price=None,
     min_bedrooms=None,
     max_bedrooms=None,
+    min_m2=None,
+    max_m2=None,
     min_bathrooms=None,
     elevator=None,
     garage=None,
@@ -770,7 +891,7 @@ def apply_profile(
     agent_id=None,
     now: Optional[datetime] = None,
 ) -> BuyerSearchCriteria:
-    """Vuelca el formulario del perfil en `criteria` (sin m²: se conservan tal cual).
+    """Vuelca el formulario del perfil en `criteria`.
 
     Ubicación (PLAN_PERFIL_UBICACION.md): el país se normaliza (variantes de
     España → "España"); la provincia solo se guarda si es una de la tabla de
@@ -784,6 +905,9 @@ def apply_profile(
     Zonas vacías = "Todas" (PLAN_PERFIL_ZONAS.md: con la regla nueva hay que
     marcar al menos una población; la lista vacía de poblaciones solo queda
     en perfiles antiguos, donde sigue significando "Todas").
+    m² (PLAN_PERFIL_TERRENOS_LOCALES.md, D3): `min_m2` / `max_m2` solo se
+    guardan si algún tipo marcado es del grupo sin dormitorios
+    (`m2_applies`); si no, los dos quedan NULL (un valor oculto nunca filtra).
     """
     criteria.agent_id = agent_id or None
     country = (country or "").strip()
@@ -806,6 +930,12 @@ def apply_profile(
     criteria.max_price = to_decimal(max_price)
     criteria.min_bedrooms = to_int(min_bedrooms)
     criteria.max_bedrooms = to_int(max_bedrooms)
+    if m2_applies(types):
+        criteria.min_m2 = to_decimal(min_m2)
+        criteria.max_m2 = to_decimal(max_m2)
+    else:
+        criteria.min_m2 = None
+        criteria.max_m2 = None
     criteria.min_bathrooms = to_int(min_bathrooms)
     criteria.elevator = parse_elevator(elevator)
     criteria.garage = parse_garage(garage)
@@ -841,6 +971,32 @@ def _price_range(low, high) -> Optional[str]:
         return f"≥ {format_eur(low)}"
     if high is not None:
         return f"≤ {format_eur(high)}"
+    return None
+
+
+def _m2_number(value) -> str:
+    """500 -> '500', 1000 -> '1.000' (separador de miles como `eur`, sin decimales ni €)."""
+    return eur(value).replace("€", "").strip()
+
+
+def format_m2(value) -> str:
+    """1000 -> '1.000 m²' (resumen y motivos de la revisión, PLAN_PERFIL_TERRENOS_LOCALES.md D5)."""
+    return f"{_m2_number(value)} m²"
+
+
+def _m2_range(low, high) -> Optional[str]:
+    """Tramo de m² del resumen (PLAN_PERFIL_TERRENOS_LOCALES.md, D5).
+
+    '≥ 500 m²', '≤ 1.000 m²', '500-1.000 m²' (iguales: '500 m²'), como los dormitorios.
+    """
+    if low is not None and high is not None:
+        if _m2_number(low) == _m2_number(high):
+            return format_m2(low)
+        return f"{_m2_number(low)}-{format_m2(high)}"
+    if low is not None:
+        return f"≥ {format_m2(low)}"
+    if high is not None:
+        return f"≤ {format_m2(high)}"
     return None
 
 
@@ -885,6 +1041,9 @@ def criteria_parts(criteria: Optional[BuyerSearchCriteria]) -> list:
     bedrooms = _range(criteria.min_bedrooms, criteria.max_bedrooms, "dorm")
     if bedrooms:
         parts.append(bedrooms)
+    m2 = _m2_range(*profile_m2(criteria))
+    if m2:
+        parts.append(m2)
     if criteria.min_bathrooms is not None:
         parts.append(f"≥ {criteria.min_bathrooms} {'baño' if criteria.min_bathrooms == 1 else 'baños'}")
     if criteria.elevator is not None:

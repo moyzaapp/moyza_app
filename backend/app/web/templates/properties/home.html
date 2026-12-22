@@ -57,8 +57,12 @@ Propiedades
 {% set show_no_agent_card = is_admin and (no_agent_count or filtro == 'sin_agente') %}
 {# «Off-market» (blue: indigo no está en tokens.md; PLAN_PROPIEDADES_OFF_MARKET.md D17): admin y agente, solo si hay alguna o es el filtro activo #}
 {% set show_off_market_card = off_market_count or filtro == 'off_market' %}
-{% set card_count = 2 + (1 if show_review_card else 0) + (1 if show_no_agent_card else 0) + (1 if show_off_market_card else 0) %}
-<div class="grid grid-cols-1 {{ {2: 'sm:grid-cols-2', 3: 'sm:grid-cols-3', 4: 'sm:grid-cols-2 lg:grid-cols-4', 5: 'sm:grid-cols-3 lg:grid-cols-5'}[card_count] }} gap-4 sm:gap-6 mb-6 sm:mb-8">
+{# «Garaje opcional» y «Venta por cuotas» (blue, informativo como «Off-market»; PLAN_PROPIEDADES_MARCAS_GARAJE_CUOTAS.md D4):
+   marcas manuales del admin, admin y agente, solo si hay alguna o es el filtro activo #}
+{% set show_garage_card = garage_optional_count or filtro == 'garaje_opcional' %}
+{% set show_installment_card = installment_sale_count or filtro == 'venta_cuotas' %}
+{% set card_count = 2 + (1 if show_review_card else 0) + (1 if show_no_agent_card else 0) + (1 if show_off_market_card else 0) + (1 if show_garage_card else 0) + (1 if show_installment_card else 0) %}
+<div class="grid grid-cols-1 {{ {2: 'sm:grid-cols-2', 3: 'sm:grid-cols-3', 4: 'sm:grid-cols-2 lg:grid-cols-4', 5: 'sm:grid-cols-3 lg:grid-cols-5', 6: 'sm:grid-cols-3', 7: 'sm:grid-cols-2 lg:grid-cols-4'}[card_count] }} gap-4 sm:gap-6 mb-6 sm:mb-8">
 
     <a
         href="/properties?filtro=activas"
@@ -193,6 +197,60 @@ Propiedades
 
             <div class="w-10 h-10 sm:w-12 sm:h-12 rounded-full bg-blue-100 flex items-center justify-center" aria-hidden="true">
                 <svg class="w-5 h-5 sm:w-6 sm:h-6 text-blue-600" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3.98 8.223A10.477 10.477 0 0 0 1.934 12C3.226 16.338 7.244 19.5 12 19.5c.993 0 1.953-.138 2.863-.395M6.228 6.228A10.451 10.451 0 0 1 12 4.5c4.756 0 8.773 3.162 10.065 7.498a10.522 10.522 0 0 1-4.293 5.774M6.228 6.228 3 3m3.228 3.228 3.65 3.65m7.894 7.894L21 21m-3.228-3.228-3.65-3.65m0 0a3 3 0 1 0-4.243-4.243m4.242 4.242L9.88 9.88"/></svg>
+            </div>
+        </div>
+
+    </a>
+    {% endif %}
+
+    {% if show_garage_card %}
+    <a
+        href="/properties?filtro=garaje_opcional"
+        title="Ver propiedades con garaje opcional"
+        class="block bg-white rounded-2xl p-4 sm:p-6 border-2 hover:shadow-lg transition-all
+               {% if filtro == 'garaje_opcional' %}border-blue-500 ring-2 ring-blue-500/30{% else %}border-gray-200 hover:border-gray-400{% endif %}"
+    >
+
+        <div class="flex items-center justify-between">
+            <div>
+                <p class="text-gray-500 text-xs sm:text-sm">
+                    Garaje opcional
+                </p>
+
+                <h2 class="text-2xl sm:text-3xl font-bold text-blue-600 mt-1 sm:mt-2">
+                    {{ garage_optional_count }}
+                </h2>
+            </div>
+
+            <div class="w-10 h-10 sm:w-12 sm:h-12 rounded-full bg-blue-100 flex items-center justify-center" aria-hidden="true">
+                <svg class="w-5 h-5 sm:w-6 sm:h-6 text-blue-600" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8.25 18.75a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m3 0h6m-9 0H3.375a1.125 1.125 0 0 1-1.125-1.125V14.25m17.25 4.5a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m3 0h1.125c.621 0 1.129-.504 1.09-1.124a17.902 17.902 0 0 0-3.213-9.193 2.056 2.056 0 0 0-1.58-.86H14.25M16.5 18.75h-2.25m0-11.177v-.958c0-.568-.422-1.048-.987-1.106a48.554 48.554 0 0 0-10.026 0 1.106 1.106 0 0 0-.987 1.106v7.635m12-6.677v6.677m0 4.5v-4.5m0 0h-12"/></svg>
+            </div>
+        </div>
+
+    </a>
+    {% endif %}
+
+    {% if show_installment_card %}
+    <a
+        href="/properties?filtro=venta_cuotas"
+        title="Ver propiedades con venta por cuotas"
+        class="block bg-white rounded-2xl p-4 sm:p-6 border-2 hover:shadow-lg transition-all
+               {% if filtro == 'venta_cuotas' %}border-blue-500 ring-2 ring-blue-500/30{% else %}border-gray-200 hover:border-gray-400{% endif %}"
+    >
+
+        <div class="flex items-center justify-between">
+            <div>
+                <p class="text-gray-500 text-xs sm:text-sm">
+                    Venta por cuotas
+                </p>
+
+                <h2 class="text-2xl sm:text-3xl font-bold text-blue-600 mt-1 sm:mt-2">
+                    {{ installment_sale_count }}
+                </h2>
+            </div>
+
+            <div class="w-10 h-10 sm:w-12 sm:h-12 rounded-full bg-blue-100 flex items-center justify-center" aria-hidden="true">
+                <svg class="w-5 h-5 sm:w-6 sm:h-6 text-blue-600" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M2.25 18.75a60.07 60.07 0 0 1 15.797 2.101c.727.198 1.453-.342 1.453-1.096V18.75M3.75 4.5v.75A.75.75 0 0 1 3 6h-.75m0 0v-.375c0-.621.504-1.125 1.125-1.125H20.25M2.25 6v9m18-10.5v.75c0 .414.336.75.75.75h.75m-1.5-1.5h.375c.621 0 1.125.504 1.125 1.125v9.75c0 .621-.504 1.125-1.125 1.125h-.375m1.5-1.5H21a.75.75 0 0 0-.75.75v.75m0 0H3.75m0 0h-.375a1.125 1.125 0 0 1-1.125-1.125V15m1.5 1.5v-.75A.75.75 0 0 0 3 15h-.75M15 10.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm3 0h.008v.008H18V10.5Zm-12 0h.008v.008H6V10.5Z"/></svg>
             </div>
         </div>
 

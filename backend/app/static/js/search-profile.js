@@ -54,6 +54,21 @@
  * Dormitorios (PLAN_PERFIL_DORMITORIOS_TERRAZA.md): grupo `[data-bedrooms-min]`
  * con `min_bedrooms` y `max_bedrooms`; basta uno de los dos. Con los dos vacíos
  * se cancela el envío y se muestra el aviso `data-bedrooms-error`.
+ *
+ * Terrenos, suelos, parcelas y locales (PLAN_PERFIL_TERRENOS_LOCALES.md): las
+ * casillas de tipo del grupo llevan `data-no-bedrooms="1"` (lo decide el
+ * servidor con PropertyTypeGroup.without_bedrooms). El bloque `[data-profile-root]`
+ * es el del macro (con o sin mínimos).
+ *   - Regla relajada (D2, `relaxedRule`): hay tipos marcados y TODOS son del
+ *     grupo. Entonces los dormitorios no se exigen (sin asterisco ni aviso; se
+ *     ve la ayuda `[data-bedrooms-optional]` en lugar de `[data-bedrooms-help]`)
+ *     y el precio máximo pierde `required` y asterisco: el grupo
+ *     `[data-price-min]` exige el mín. o el máx. (alguno > 0) con el aviso
+ *     `data-price-error`. Con mezcla (Piso + Local), la regla normal.
+ *   - m² (D3, `m2Applies`): con ALGÚN tipo del grupo marcado se ve el bloque
+ *     `[data-m2-fields]` (oculto, sus campos van deshabilitados y no se
+ *     envían). Mín. > máx. cancela el envío con el aviso `data-m2-error`.
+ * El servidor lo valida igualmente (missing_profile_fields, m2_range_error).
  */
 (function () {
     'use strict';
@@ -273,7 +288,43 @@
     // Campos que cuentan como "datos del perfil" (mismo criterio que
     // _profile_values_present en routes/alerts.py: ni país ni operación)
     var VALUE_NAMES = ['min_price', 'max_price', 'min_bedrooms', 'max_bedrooms', 'min_bathrooms',
-        'elevator', 'garage', 'terrace', 'province'];
+        'elevator', 'garage', 'terrace', 'province', 'min_m2', 'max_m2'];
+
+    // --------------------- terrenos, suelos, parcelas y locales (sin dormitorios)
+    // (PLAN_PERFIL_TERRENOS_LOCALES.md). `root`: el bloque del macro.
+
+    function checkedTypes(root) {
+        if (!root) return [];
+        return Array.prototype.slice.call(root.querySelectorAll('input[name="property_types"]:checked'));
+    }
+
+    // D2: hay tipos marcados y todos son del grupo
+    function relaxedRule(root) {
+        var types = checkedTypes(root);
+        return types.length > 0 && types.every(function (input) { return input.hasAttribute('data-no-bedrooms'); });
+    }
+
+    // D3: algún tipo marcado es del grupo
+    function m2Applies(root) {
+        return checkedTypes(root).some(function (input) { return input.hasAttribute('data-no-bedrooms'); });
+    }
+
+    function profileRoot(el) {
+        return el && el.closest ? el.closest('[data-profile-root]') : null;
+    }
+
+    // Bloque de m²: visible (y habilitado) solo si algún tipo marcado es del grupo
+    function syncTypes(root) {
+        if (!root) return;
+        var applies = m2Applies(root);
+        Array.prototype.slice.call(root.querySelectorAll('[data-m2-fields]')).forEach(function (block) {
+            block.classList.toggle('hidden', !applies);
+            Array.prototype.slice.call(block.querySelectorAll('input')).forEach(function (input) {
+                input.disabled = !applies;
+            });
+            if (!applies) showGroupError(block, 'data-m2-error', false);
+        });
+    }
 
     function requiredOperations(root) {
         var raw = root.getAttribute('data-required-operations');
@@ -324,13 +375,33 @@
 
     function syncMinimums(root) {
         var on = minimumsEnforced(root);
+        var relaxed = relaxedRule(root);
+        syncTypes(profileRoot(root));
+        // Precio máximo (`[data-profile-min]`): no obligatorio en regla relajada
         Array.prototype.slice.call(root.querySelectorAll('[data-profile-min]')).forEach(function (field) {
-            field.required = on;
-            setMark(root, field, on);
+            var need = on && !relaxed;
+            field.required = need;
+            setMark(root, field, need);
         });
         Array.prototype.slice.call(root.querySelectorAll('[data-profile-mark]')).forEach(function (mark) {
-            mark.classList.toggle('hidden', !on);
+            // Dormitorios: sin asterisco en regla relajada
+            var optional = relaxed && !!mark.closest('[data-bedrooms-min]');
+            mark.classList.toggle('hidden', !on || optional);
         });
+        Array.prototype.slice.call(root.querySelectorAll('[data-bedrooms-min]')).forEach(function (group) {
+            var help = group.querySelector('[data-bedrooms-help]');
+            var optionalHelp = group.querySelector('[data-bedrooms-optional]');
+            if (help) help.classList.toggle('hidden', relaxed);
+            if (optionalHelp) optionalHelp.classList.toggle('hidden', !relaxed);
+            var described = relaxed ? optionalHelp : help;
+            if (described && described.id) group.setAttribute('aria-describedby', described.id);
+            if (relaxed) showGroupError(group, 'data-bedrooms-error', false);
+        });
+        if (!on || !relaxed) {
+            Array.prototype.slice.call(root.querySelectorAll('[data-price-min]')).forEach(function (group) {
+                showGroupError(group, 'data-price-error', false);
+            });
+        }
         // Asterisco de Zona: solo si las poblaciones marcadas tienen zonas
         Array.prototype.slice.call(root.querySelectorAll('[data-geo-cascade]')).forEach(function (block) {
             var mark = block.querySelector('[data-zone-mark]');
@@ -410,7 +481,10 @@
         for (var i = 0; i < groups.length; i++) {
             var group = groups[i];
             if (group.disabled || group.closest('fieldset[disabled]')) continue;
-            if (!minimumsEnforced(group.closest('[data-search-profile]'))) continue;
+            var root = group.closest('[data-search-profile]');
+            if (!minimumsEnforced(root)) continue;
+            // Terrenos, suelos, parcelas y locales: dormitorios opcionales
+            if (relaxedRule(root)) continue;
             var missing = bedroomsMissing(group);
             showGroupError(group, 'data-bedrooms-error', missing);
             if (!missing) continue;
@@ -425,6 +499,91 @@
         var target = e.target;
         var group = target && target.closest ? target.closest('[data-bedrooms-min]') : null;
         if (group && !bedroomsMissing(group)) showGroupError(group, 'data-bedrooms-error', false);
+    });
+
+    // ------------------------------------- precio en regla relajada
+    // (PLAN_PERFIL_TERRENOS_LOCALES.md, D2) Con todos los tipos marcados
+    // terrenos, suelos, parcelas o locales basta el precio mín. o el máx.
+    // (alguno mayor que 0); en la regla normal manda el `required` del máximo.
+
+    function positiveValue(group, name) {
+        var input = group.querySelector('input[name="' + name + '"]');
+        var value = input ? parseFloat(String(input.value || '').trim()) : NaN;
+        return !isNaN(value) && value > 0;
+    }
+
+    function priceMissing(group) {
+        return !positiveValue(group, 'min_price') && !positiveValue(group, 'max_price');
+    }
+
+    document.addEventListener('submit', function (e) {
+        var form = e.target;
+        if (!form.querySelectorAll || e.defaultPrevented) return;
+        var groups = form.querySelectorAll('[data-price-min]');
+        for (var i = 0; i < groups.length; i++) {
+            var group = groups[i];
+            if (group.disabled || group.closest('fieldset[disabled]')) continue;
+            var root = group.closest('[data-search-profile]');
+            if (!minimumsEnforced(root) || !relaxedRule(root)) continue;
+            var missing = priceMissing(group);
+            showGroupError(group, 'data-price-error', missing);
+            if (!missing) continue;
+            e.preventDefault();
+            var first = group.querySelector('input[name="min_price"]');
+            if (first) first.focus();
+            return;
+        }
+    }, true);
+
+    document.addEventListener('input', function (e) {
+        var target = e.target;
+        var group = target && target.closest ? target.closest('[data-price-min]') : null;
+        if (group && !priceMissing(group)) showGroupError(group, 'data-price-error', false);
+    });
+
+    // ------------------------------------------------------------ m² (D3)
+    // Opcionales; solo se comprueba que el mínimo no pase del máximo, y solo con
+    // algún tipo del grupo marcado (si no, el bloque va oculto y deshabilitado).
+
+    function m2Inverted(block) {
+        var min = block.querySelector('input[name="min_m2"]');
+        var max = block.querySelector('input[name="max_m2"]');
+        var low = min ? parseFloat(String(min.value || '').trim()) : NaN;
+        var high = max ? parseFloat(String(max.value || '').trim()) : NaN;
+        return !isNaN(low) && !isNaN(high) && low > high;
+    }
+
+    document.addEventListener('submit', function (e) {
+        var form = e.target;
+        if (!form.querySelectorAll || e.defaultPrevented) return;
+        var blocks = form.querySelectorAll('[data-m2-fields]');
+        for (var i = 0; i < blocks.length; i++) {
+            var block = blocks[i];
+            if (block.closest('fieldset[disabled]')) continue;
+            if (!m2Applies(profileRoot(block))) continue;
+            var inverted = m2Inverted(block);
+            showGroupError(block, 'data-m2-error', inverted);
+            if (!inverted) continue;
+            e.preventDefault();
+            var first = block.querySelector('input[name="min_m2"]');
+            if (first) first.focus();
+            return;
+        }
+    }, true);
+
+    document.addEventListener('input', function (e) {
+        var target = e.target;
+        var block = target && target.closest ? target.closest('[data-m2-fields]') : null;
+        if (block && !m2Inverted(block)) showGroupError(block, 'data-m2-error', false);
+    });
+
+    // Marcar o desmarcar un tipo muestra u oculta los m² (también sin mínimos);
+    // la regla de dormitorios y precio la cambia syncMinimums, que el listener
+    // de `change` de abajo llama en los bloques con `data-search-profile`
+    document.addEventListener('change', function (e) {
+        var target = e.target;
+        if (!target || target.name !== 'property_types') return;
+        syncTypes(profileRoot(target));
     });
 
     function syncAll() {
