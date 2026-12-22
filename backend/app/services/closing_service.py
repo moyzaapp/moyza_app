@@ -56,16 +56,20 @@ class DeletedClosing:
 
 
 def _refresh_snapshots(db: Session, affected) -> None:
-    """Refresca los snapshots de cada `(kind, company_id, agent_id, closed_on)` con la empresa del registro.
+    """Refresca los snapshots de cada `(kind, company_id, agent_id, closed_on, created_at)` con la empresa del registro.
 
     Un registro entre empresas (PLAN_CIERRES_ENTRE_EMPRESAS.md) toca el
     snapshot de cada agente en su empresa; el tipo decide el indicador.
+    `created_at` decide la semana del snapshot que se refresca
+    (PLAN_CAPTACIONES_HORA_REGISTRO.md, D5).
     """
     services = {}
-    for kind, company_id, agent_id, closed_on in affected:
+    for kind, company_id, agent_id, closed_on, created_at in affected:
         if company_id not in services:
             services[company_id] = PerformanceReportService(db, company_id)
-        services[company_id].refresh_manual_snapshot(ManualResultKind.indicator(kind), agent_id, closed_on)
+        services[company_id].refresh_manual_snapshot(
+            ManualResultKind.indicator(kind), agent_id, closed_on, created_at
+        )
 
 
 def company_for(agent: Agent, company_id: int) -> int:
@@ -146,7 +150,7 @@ def create_closing(
         ))
     db.add_all(closings)
     db.commit()
-    _refresh_snapshots(db, [(c.kind, c.company_id, c.agent_id, c.closed_on) for c in closings])
+    _refresh_snapshots(db, [(c.kind, c.company_id, c.agent_id, c.closed_on, c.created_at) for c in closings])
     return closings
 
 
@@ -176,7 +180,10 @@ def delete_closing(db: Session, company_id: int, closing_id: int) -> DeletedClos
             .all()
         )
     # Fecha por registro: la de la pareja es la misma, pero no se da por hecho
-    affected = [(record.kind, record.company_id, record.agent_id, record.closed_on) for record in records]
+    affected = [
+        (record.kind, record.company_id, record.agent_id, record.closed_on, record.created_at)
+        for record in records
+    ]
     for record in records:
         db.delete(record)
     db.commit()
@@ -184,6 +191,6 @@ def delete_closing(db: Session, company_id: int, closing_id: int) -> DeletedClos
     _refresh_snapshots(db, affected)
     return DeletedClosing(
         closed_on=affected[0][3],
-        agent_ids=[agent_id for _, _, agent_id, _ in affected],
+        agent_ids=[agent_id for _, _, agent_id, _, _ in affected],
         kind=affected[0][0],
     )

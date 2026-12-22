@@ -297,10 +297,13 @@ def test_hojas_de_visita_por_agente_de_cualquier_empresa_y_equipo_por_empresa(ct
 # Gráfico de tendencia del Inicio (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §F)
 # ---------------------------------------------------------------------------
 
-def _closing(ctx, company, agent, kind, closed_on, business_type="Venta"):
+def _closing(ctx, company, agent, kind, closed_on, business_type="Venta", created_at=None):
     from app.models.closing import Closing
-    ctx.db.add(Closing(company_id=company.id, agent_id=agent.id, kind=kind, business_type=business_type,
-                       closed_on=closed_on))
+    record = Closing(company_id=company.id, agent_id=agent.id, kind=kind, business_type=business_type,
+                     closed_on=closed_on)
+    if created_at is not None:
+        record.created_at = created_at
+    ctx.db.add(record)
     ctx.db.flush()
 
 
@@ -387,6 +390,42 @@ def test_trend_dataset_cierres_por_closed_on_en_su_semana_comercial(ctx):
     assert trend["weeks"][0] == "17 jul"
     assert cierres[-1] == 1 and cierres[-2] == 2 and cierres[0] == 1
     assert sum(cierres) == 4
+
+
+def test_trend_dataset_hora_de_registro_decide_la_semana(ctx):
+    """PLAN_CAPTACIONES_HORA_REGISTRO.md, D1 y D4: un registro hecho el mismo
+    día de su fecha cuenta por la hora de registro (corte: viernes 14:00
+    Madrid); el gráfico usa la misma regla que el KPI de la semana."""
+    from datetime import date
+
+    svc = DashboardService(ctx.db, ctx.moyza.id)
+    week = svc.period("WEEKLY", "", now=NOW)   # viernes 2 oct 14:00 Madrid (12:00 UTC)
+    friday = date(2026, 10, 2)
+    # Viernes D registrado D 12:37 Madrid (10:37 UTC): semana D-7
+    _closing(ctx, ctx.moyza, ctx.laura, "captacion", friday, created_at=datetime(2026, 10, 2, 10, 37))
+    # Viernes D registrado D 15:30 Madrid (13:30 UTC): semana D
+    _closing(ctx, ctx.moyza, ctx.laura, "captacion", friday, created_at=datetime(2026, 10, 2, 13, 30))
+    # Viernes siguiente al último jueves del rango (8 oct), registrado esa mañana: última barra
+    _closing(ctx, ctx.moyza, ctx.laura, "captacion", date(2026, 10, 9), created_at=datetime(2026, 10, 9, 10, 0))
+    # ...el mismo registrado por la tarde: semana siguiente, en ninguna barra
+    _closing(ctx, ctx.moyza, ctx.laura, "captacion", date(2026, 10, 9), created_at=datetime(2026, 10, 9, 15, 0))
+    # Viernes de la primera semana (17 jul): por la mañana es de la semana anterior (fuera);
+    # por la tarde, de la primera barra
+    _closing(ctx, ctx.moyza, ctx.laura, "captacion", date(2026, 7, 17), created_at=datetime(2026, 7, 17, 10, 0))
+    _closing(ctx, ctx.moyza, ctx.laura, "captacion", date(2026, 7, 17), created_at=datetime(2026, 7, 17, 13, 0))
+
+    trend = svc.trend_dataset([ctx.laura], week, now=NOW)
+    captaciones = trend["series"]["captaciones_crm"][ctx.laura.id]
+    assert trend["weeks"][0] == "17 jul" and trend["weeks"][-1] == "2 oct"
+    assert captaciones[-2] == 1
+    assert captaciones[-1] == 2
+    assert captaciones[0] == 1
+    assert sum(captaciones) == 4
+
+    # Misma regla que el KPI de la semana en curso y de la anterior
+    assert svc.team_metrics([ctx.laura.id], week)[ctx.laura.id]["captaciones_crm"] == 2
+    prev = svc.previous_period(week, now=NOW)
+    assert svc.team_metrics([ctx.laura.id], prev)[ctx.laura.id]["captaciones_crm"] == 1
 
 
 def test_trend_dataset_borradores_de_visita_no_cuentan(ctx):

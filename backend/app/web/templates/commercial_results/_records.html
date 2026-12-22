@@ -230,7 +230,7 @@
         <input type="date" id="closing_date" name="closed_on" required
                value="{{ today.isoformat() }}" max="{{ today.isoformat() }}"
                class="{{ ui.input_class }}" aria-describedby="closing_date_help">
-        <p id="closing_date_help" class="text-xs text-gray-500 mt-1">No puede ser futura</p>
+        <p id="closing_date_help" class="text-xs text-gray-500 mt-1">No puede ser futura. Si la registras el mismo día, la hora de registro decide su semana comercial (corte: viernes 14:00).</p>
       </div>
       <fieldset>
         <legend class="block text-sm font-medium text-gray-700 mb-1">Operación <span class="text-red-500" aria-hidden="true">*</span></legend>

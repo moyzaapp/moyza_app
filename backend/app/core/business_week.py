@@ -13,7 +13,10 @@
 - Columnas de fecha sin hora (`closings.closed_on`): el día D cuenta en la
   semana de `week_start_for_date(D)` (la que empieza el viernes ≤ D): un
   viernes cuenta en la semana que empieza ese viernes a las 14:00. Ver
-  `day_bounds`.
+  `day_bounds`. Desde 2026-12-22, salvo si se registró el mismo día, en cuyo
+  caso decide la hora de registro (`record_moment`,
+  PLAN_CAPTACIONES_HORA_REGISTRO.md, D1): un viernes registrado antes de las
+  14:00 es de la semana que acaba ese viernes.
 
 Sin base de datos: todo es puro y se prueba en tests/test_business_week.py.
 """
@@ -73,6 +76,26 @@ def week_start_containing(moment_utc: datetime) -> datetime:
         # Viernes antes de las 14:00: aún es la semana anterior
         start = week_start_for_date(local_day - timedelta(days=DAYS_PER_WEEK))
     return start
+
+
+def record_moment(day: date, created_at: datetime) -> datetime:
+    """Momento (UTC naive) de un registro manual con fecha `day` registrado en `created_at`.
+
+    PLAN_CAPTACIONES_HORA_REGISTRO.md, D1. Si se registró el mismo día de
+    Madrid que su fecha, el momento es `created_at` (la hora real de
+    registro). Si se registró otro día, `day` a las 14:00 de Madrid en UTC,
+    que cae en `week_start_for_date(day)`: la regla de siempre para fechas
+    sin hora (un viernes abre semana; otro día es de la del viernes
+    anterior). La gemela en SQL es `app.models.closing.closing_moment_sql`.
+    """
+    if to_madrid(created_at).date() == day:
+        return created_at
+    return to_utc(datetime.combine(day, time(start_hour())))
+
+
+def record_week_start(day: date, created_at: datetime) -> datetime:
+    """Inicio de la semana comercial de un registro manual (D1 y D2): la del momento."""
+    return week_start_containing(record_moment(day, created_at))
 
 
 def is_legacy_week_start(value: Optional[datetime]) -> bool:

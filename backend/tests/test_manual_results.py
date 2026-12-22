@@ -12,6 +12,10 @@ Captaciones y bajadas registradas a mano, como los cierres
   indicador: captaciones y bajadas también la semana.
 - La lupa lista los registros manuales (D6) y la actividad reciente del
   admin los pinta como «Captación · …» y «Bajada · …» (D5).
+- Hora de registro (PLAN_CAPTACIONES_HORA_REGISTRO.md): en la semana
+  comercial decide el momento del registro (`closing_moment_sql`, igual que
+  `business_week.record_moment`); mes y año, `closed_on`. Fechas y horas de
+  registro fijas: no dependen del reloj real.
 
 Con base de datos (se omiten si no hay conexión), dentro de una transacción
 externa que se deshace al terminar: no dejan datos.
@@ -28,7 +32,10 @@ from app.core.constants import ManualResultKind
 from app.core.constants import PeriodType
 from app.models.agent import Agent
 from app.models.agent_performance_report import AgentPerformanceReport
+from app.core import business_week
+from app.core.config import settings
 from app.models.closing import Closing
+from app.models.closing import closing_moment_sql
 from app.models.property import Property
 from app.models.property_price_history import PropertyPriceHistory
 from app.services import closing_service
@@ -45,6 +52,10 @@ MARCH = (datetime(2025, 3, 1), datetime(2025, 3, 31, 23, 59, 59))
 WEEK = (datetime(2025, 3, 10), datetime(2025, 3, 16, 23, 59, 59))
 # Semana comercial del viernes 7 mar 14:00 al viernes 14 mar 13:59:59 Madrid (UTC+1)
 BUSINESS_WEEK = (datetime(2025, 3, 7, 13, 0), datetime(2025, 3, 14, 12, 59, 59))
+# La siguiente: del viernes 14 mar 14:00 al viernes 21 mar 13:59:59 Madrid
+NEXT_BUSINESS_WEEK = (datetime(2025, 3, 14, 13, 0), datetime(2025, 3, 21, 12, 59, 59))
+APRIL = (datetime(2025, 4, 1), datetime(2025, 4, 30, 23, 59, 59))
+FRI_14 = date(2025, 3, 14)
 
 
 # ---------------------------------------------------------------------------
@@ -73,9 +84,33 @@ def test_frase_de_la_regla_manual_y_automatica(monkeypatch):
     assert "bajadas de precio registradas por el administrador" in rule("bajadas", agent, *MARCH, company)
     assert "registrados por el administrador" in rule("cierres", agent, *MARCH, company)
 
+    # Mes: sin la aclaración de la hora de registro
+    for indicator in ("captaciones_crm", "bajadas", "cierres"):
+        assert "hora de registro" not in rule(indicator, agent, *MARCH, company)
+
     monkeypatch.setattr(performance_report_service, "MANUAL_INDICATORS", {"cierres": "cierre"})
     assert "fecha de entrada al mercado" in rule("captaciones_crm", agent, *MARCH, company)
     assert "cambios de precio a la baja" in rule("bajadas", agent, *MARCH, company)
+
+
+def test_frase_de_la_regla_manual_en_semana_comercial():
+    """PLAN_CAPTACIONES_HORA_REGISTRO.md: en una semana comercial la frase
+    aclara que el registro del mismo día cuenta por su hora de registro."""
+    agent, company = SimpleNamespace(name="Laura"), SimpleNamespace(name="MOYZA")
+    rule = PerformanceReportService.indicator_rule_text
+    week = business_week.week_bounds(business_week.week_start_for_date(date(2026, 12, 18)))
+    note = "un registro hecho el mismo día de su fecha cuenta por la hora de registro (corte: viernes 14:00)"
+
+    for indicator in ("captaciones_crm", "bajadas", "cierres"):
+        text = rule(indicator, agent, *week, company)
+        assert note in text, indicator
+        assert "Laura" in text and "MOYZA" in text
+    # Días de la semana (viernes 18 a jueves 24) seguidos de la aclaración
+    assert "con fecha entre el 18 y el 24 de diciembre de 2026; un registro hecho" in rule(
+        "captaciones_crm", agent, *week, company)
+    # Una semana antigua (lunes 00:00 UTC) no lleva la aclaración
+    legacy = (datetime(2026, 11, 23), datetime(2026, 11, 29, 23, 59, 59))
+    assert "hora de registro" not in rule("captaciones_crm", agent, *legacy, company)
 
 
 # ---------------------------------------------------------------------------
@@ -447,3 +482,142 @@ def test_ruta_tipo_no_valido(ctx):
     ))
     assert "Indica el tipo de registro" in _flash(response)
     assert ctx.db.query(Closing).filter(Closing.agent_id == ctx.ana.id).count() == 0
+
+
+# ---------------------------------------------------------------------------
+# Hora de registro (PLAN_CAPTACIONES_HORA_REGISTRO.md, fase 1)
+# ---------------------------------------------------------------------------
+
+def _record(ctx, closed_on, created_at, kind="captacion", agent=None, business_type="Venta"):
+    """Registro manual con `created_at` fijo (sin pasar por el servicio ni por el reloj)."""
+    record = Closing(company_id=ctx.moyza.id, agent_id=(agent or ctx.ana).id, kind=kind,
+                     business_type=business_type, closed_on=closed_on, created_by=ctx.user.id,
+                     created_at=created_at)
+    ctx.db.add(record)
+    ctx.db.flush()
+    return record
+
+
+def _fixed_utcnow(monkeypatch, moment):
+    """`datetime.utcnow()` de `closing_service` fijo en `moment` (hora de registro del alta)."""
+    class FixedDatetime(datetime):
+        @classmethod
+        def utcnow(cls):
+            return moment
+    monkeypatch.setattr(closing_service, "datetime", FixedDatetime)
+
+
+def test_semana_comercial_por_hora_de_registro(ctx):
+    """Viernes 14/03/2025 (CET): registrado esa mañana es de la semana que acaba ese
+    día; esa tarde o el lunes siguiente, de la que empieza. KPI, lupa y total en vivo."""
+    morning = _record(ctx, FRI_14, datetime(2025, 3, 14, 10, 37))       # 11:37 Madrid
+    afternoon = _record(ctx, FRI_14, datetime(2025, 3, 14, 13, 30))     # 14:30 Madrid
+    late = _record(ctx, FRI_14, datetime(2025, 3, 17, 9, 0))            # lunes: otro día
+    thursday = _record(ctx, date(2025, 3, 13), datetime(2025, 3, 17, 9, 0))
+
+    svc = PerformanceReportService(ctx.db, ctx.moyza.id)
+    expected = {BUSINESS_WEEK: [morning, thursday], NEXT_BUSINESS_WEEK: [afternoon, late]}
+    for bounds, records in expected.items():
+        counts = svc.grouped_counts("captaciones_crm", *bounds, [ctx.ana.id])
+        assert counts[(ctx.ana.id, None)]["venta"] == len(records) == 2
+        rows = svc.indicator_rows("captaciones_crm", ctx.ana.id, *bounds)
+        assert sorted(r["id"] for r in rows) == sorted(r.id for r in records)
+        assert svc.indicator_live_total("captaciones_crm", ctx.ana.id, *bounds) == 2
+        assert svc.calculate_metrics(ctx.ana.id, *bounds)["captaciones_crm"] == 2
+    # El mes no cambia: los cuatro son de marzo
+    assert svc.calculate_metrics(ctx.ana.id, *MARCH)["captaciones_crm"] == 4
+    # Semana antigua (lunes a domingo, snapshot de antes): sigue por `closed_on`
+    assert svc.calculate_metrics(ctx.ana.id, *WEEK)["captaciones_crm"] == 4
+
+
+def test_mes_y_anio_siguen_por_la_fecha(ctx):
+    # 31/03 a las 23:00 Madrid (21:00 UTC): mismo día, sigue en marzo
+    end_of_march = _record(ctx, date(2025, 3, 31), datetime(2025, 3, 31, 21, 0))
+    # 01/04 a las 00:30 Madrid es aún 31/03 en UTC: es de abril
+    first_of_april = _record(ctx, date(2025, 4, 1), datetime(2025, 3, 31, 22, 30))
+
+    svc = PerformanceReportService(ctx.db, ctx.moyza.id)
+    assert [r["id"] for r in svc.indicator_rows("captaciones_crm", ctx.ana.id, *MARCH)] == [end_of_march.id]
+    assert [r["id"] for r in svc.indicator_rows("captaciones_crm", ctx.ana.id, *APRIL)] == [first_of_april.id]
+    year = (datetime(2025, 1, 1), datetime(2025, 12, 31, 23, 59, 59))
+    assert svc.calculate_metrics(ctx.ana.id, *year)["captaciones_crm"] == 2
+    # Los dos caen en la semana del viernes 28/03 (CET, 13:00 UTC)
+    week = svc.week_bounds(datetime(2025, 3, 28, 13, 0))
+    assert svc.calculate_metrics(ctx.ana.id, *week)["captaciones_crm"] == 2
+
+
+# (closed_on, created_at UTC naive): mismo día y otro día, corte de las 14:00,
+# medianoche de Madrid y los dos cambios de hora
+MOMENT_CASES = [
+    (date(2025, 3, 14), datetime(2025, 3, 14, 10, 37)),
+    (date(2025, 3, 14), datetime(2025, 3, 14, 12, 59, 59)),
+    (date(2025, 3, 14), datetime(2025, 3, 14, 13, 0)),
+    (date(2025, 3, 14), datetime(2025, 3, 17, 9, 0)),
+    (date(2025, 3, 13), datetime(2025, 3, 13, 22, 59)),        # jueves 23:59 Madrid
+    (date(2025, 3, 13), datetime(2025, 3, 13, 23, 30)),        # ya viernes en Madrid: otro día
+    (date(2025, 3, 15), datetime(2025, 3, 14, 23, 30)),        # sábado 00:30 Madrid: mismo día
+    (date(2025, 3, 30), datetime(2025, 3, 30, 0, 30)),         # domingo del cambio (CET → CEST)
+    (date(2025, 3, 30), datetime(2025, 4, 2, 8, 0)),
+    (date(2025, 3, 28), datetime(2025, 4, 2, 8, 0)),
+    (date(2025, 4, 4), datetime(2025, 4, 4, 11, 59)),          # viernes CEST 13:59 Madrid
+    (date(2025, 10, 26), datetime(2025, 10, 26, 0, 30)),       # domingo del cambio (CEST → CET)
+    (date(2025, 10, 26), datetime(2025, 10, 26, 23, 30)),      # lunes 00:30 Madrid: otro día
+    (date(2025, 10, 24), datetime(2025, 11, 3, 10, 0)),
+    (date(2025, 10, 31), datetime(2025, 10, 31, 12, 30)),      # viernes CET 13:30 Madrid
+    (date(2025, 12, 31), datetime(2025, 12, 31, 23, 30)),      # 1 de enero en Madrid: otro día
+]
+
+
+@pytest.mark.parametrize("start_hour", [None, 10])
+def test_momento_sql_igual_que_python(ctx, monkeypatch, start_hour):
+    """`closing_moment_sql()` y `business_week.record_moment` dan el mismo instante
+    (D4), también si cambia `settings.WEEK_START_HOUR` (las 14 h no son un literal)."""
+    if start_hour is not None:
+        monkeypatch.setattr(settings, "WEEK_START_HOUR", start_hour)
+    records = [_record(ctx, closed_on, created_at) for closed_on, created_at in MOMENT_CASES]
+    ids = [r.id for r in records]
+
+    moments = dict(ctx.db.query(Closing.id, closing_moment_sql()).filter(Closing.id.in_(ids)).all())
+    for record in records:
+        expected = business_week.record_moment(record.closed_on, record.created_at)
+        assert moments[record.id] == expected, (record.closed_on, record.created_at)
+    if start_hour is not None:
+        # Otro día: el fallback sigue a la configuración (10:00 Madrid = 09:00 UTC en marzo)
+        assert moments[records[3].id] == datetime(2025, 3, 14, 9, 0)
+
+
+def test_snapshot_de_la_semana_del_momento(ctx, monkeypatch):
+    """D5: la captación del viernes 14 registrada esa mañana refresca el snapshot
+    congelado de la semana que acaba ese viernes; el de la semana siguiente, no."""
+    previous = _locked(ctx, ctx.ana, PeriodType.WEEKLY, BUSINESS_WEEK, captaciones_crm=0,
+                       captaciones_venta=0, captaciones_alquiler=0)
+    following = _locked(ctx, ctx.ana, PeriodType.WEEKLY, NEXT_BUSINESS_WEEK, captaciones_crm=5)
+
+    _fixed_utcnow(monkeypatch, datetime(2025, 3, 14, 10, 37))           # 11:37 Madrid
+    (record,) = _create(ctx, "captacion", [ctx.ana.id], closed_on=FRI_14)
+    assert record.created_at == datetime(2025, 3, 14, 10, 37)
+    assert (previous.captaciones_crm, previous.captaciones_venta) == (1, 1)
+    assert following.captaciones_crm == 5
+
+    # La tarjeta de la semana congelada lo muestra
+    svc = PerformanceReportService(ctx.db, ctx.moyza.id)
+    metrics, report = svc.metrics_for_period(ctx.ana.id, svc.period(PeriodType.WEEKLY, "2025-03-07"))
+    assert report is previous and metrics["captaciones_crm"] == 1
+
+    closing_service.delete_closing(ctx.db, ctx.moyza.id, record.id)
+    assert (previous.captaciones_crm, previous.captaciones_venta) == (0, 0)
+    assert following.captaciones_crm == 5
+
+
+def test_snapshot_sin_hora_de_registro_usa_la_fecha(ctx):
+    """Sin `created_at`, `refresh_manual_snapshot` sigue con la semana de `closed_on`."""
+    previous = _locked(ctx, ctx.ana, PeriodType.WEEKLY, BUSINESS_WEEK, captaciones_crm=7)
+    following = _locked(ctx, ctx.ana, PeriodType.WEEKLY, NEXT_BUSINESS_WEEK, captaciones_crm=7)
+    _record(ctx, FRI_14, datetime(2025, 3, 14, 10, 37))
+
+    svc = PerformanceReportService(ctx.db, ctx.moyza.id)
+    assert svc.refresh_manual_snapshot("captaciones_crm", ctx.ana.id, FRI_14) == [following]
+    # El registro es de la semana anterior: la del viernes 14 queda a 0
+    assert (previous.captaciones_crm, following.captaciones_crm) == (7, 0)
+    touched = svc.refresh_manual_snapshot("captaciones_crm", ctx.ana.id, FRI_14, datetime(2025, 3, 14, 10, 37))
+    assert touched == [previous] and previous.captaciones_crm == 1
