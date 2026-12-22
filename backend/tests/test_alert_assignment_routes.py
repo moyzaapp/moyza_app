@@ -286,7 +286,7 @@ def test_agente_no_puede_elegir_agente(data):
 
 def test_formulario_select_solo_para_admin(data):
     status, body, _ = _Client(ADMIN_EMAIL, "MOYZA").get("/alerts")
-    assert status == 200 and 'id="caAgentSelect"' in body and '<optgroup label="MOES PREMIUM">' in body
+    assert status == 200 and 'id="caAgentSelect"' in body and '<optgroup label="MOES PREMIUM" data-company-id=' in body
 
     status, body, _ = _Client(EMAIL.format("otro"), "MOYZA").get("/alerts")
     assert status == 200

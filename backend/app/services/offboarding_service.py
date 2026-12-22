@@ -49,7 +49,7 @@ from app.services import alert_assignment_service
 from app.services import alert_view
 from app.services.alert_assignment_service import REASSIGNABLE_STATUSES
 from app.services.alert_assignment_service import AlertAssignmentError
-from app.services.visit_agents import companion_agent_groups
+from app.services.visit_agents import agent_groups_by_company
 from app.services.visit_agents import get_agent_in_any_company
 
 LIVE_PROPERTY_STATUSES = {PropertyStatus.ACTIVE, PropertyStatus.RESERVED, PropertyStatus.PAUSED}
@@ -250,19 +250,18 @@ def _counts_by_company(query, company_column) -> dict:
 def _target_groups(db: Session, company_id: int, agent_id: Optional[int]) -> list[dict]:
     """Destinos de las alertas de `company_id`: la lista de «Reasignar».
 
-    Todos los agentes activos con alguna empresa activa, agrupados por sus
-    empresas («MOYZA», «MOES PREMIUM», «MOYZA, MOES PREMIUM») y con los grupos
-    que incluyen `company_id` primero (`companion_agent_groups`), sin el agente
-    que se va y sin grupos vacíos (PLAN_BAJA_DESTINOS_TODAS_EMPRESAS.md D1).
+    Todos los agentes activos con alguna empresa activa, un grupo por empresa
+    («MOYZA», «MOES PREMIUM»; cada agente una vez, el de las dos en la empresa
+    principal de su usuario, desde 2026-12-21) con `company_id` primero
+    (`agent_groups_by_company`), sin el
+    agente que se va y sin grupos vacíos (PLAN_BAJA_DESTINOS_TODAS_EMPRESAS.md D1).
 
     Devuelve [{"label": str, "agents": [Agent, ...]}, ...].
     """
-    groups = []
-    for group in companion_agent_groups(db, company_id):
-        agents = [a for a in group["agents"] if a.id != agent_id]
-        if agents:
-            groups.append({"label": group["label"], "agents": agents})
-    return groups
+    return [
+        {"label": group["label"], "agents": group["agents"]}
+        for group in agent_groups_by_company(db, company_id, agent_id)
+    ]
 
 
 def _get_target(db: Session, target_id: Optional[int], leaving: Optional[Agent]) -> Optional[Agent]:

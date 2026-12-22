@@ -18,9 +18,10 @@
  * empresas (PLAN_LISTAS_AGENTES_POR_EMPRESA.md: ya no se le da de alta).
  *
  * Modo "cede" (el agente cede su comprador, PLAN_CEDER_COMPRADORES.md §5):
- * select solo con agentes de la empresa de la alerta, motivo obligatorio y
- * casilla "Entiendo que cedo este comprador" que habilita el botón de enviar
- * del formulario (el servidor también la exige).
+ * select con los agentes de cualquier empresa activa (desde 2026-12-21; si el
+ * elegido no es de la empresa de la alerta se avisa igual que al reasignar),
+ * motivo obligatorio y casilla "Entiendo que cedo este comprador" que
+ * habilita el botón de enviar del formulario (el servidor también la exige).
  *
  * Modo búsqueda (alta sin referencia, PLAN_ALERTA_SIN_REFERENCIA.md): no hay
  * captador; el admin debe elegir el agente (select obligatorio, sin motivo).
@@ -84,7 +85,7 @@ window.AlertAssign = (function () {
                 show(reasonWrap, false);
                 if (reason) reason.value = '';
             } else if (mode === 'cede') {
-                hint.textContent = 'Solo agentes de ' + companyName + '. Para otra empresa, pide a un administrador que la reasigne.';
+                hint.textContent = 'Puedes ceder a un agente de cualquier empresa; el comprador sigue siendo de ' + companyName + '.';
                 show(hint, true);
                 warnText.textContent = '';
                 show(warnText, false);
@@ -166,27 +167,12 @@ window.AlertAssign = (function () {
                 sync();
             },
             // Cesión desde el listado de la vista unificada (PLAN_VISTA_UNIFICADA_AGENTES.md):
-            // la empresa es la de la fila; solo se pueden elegir agentes de esa empresa.
-            // Llamar después de setCurrent (que rehabilita las opciones).
+            // la empresa es la de la fila. Desde 2026-12-21 no limita las opciones:
+            // solo sirve para la pista y el aviso de «no pertenece a …».
             setCompany: function (id, name) {
                 if (!id) return;
                 companyId = String(id);
                 companyName = name || companyName;
-                if (select) {
-                    // Grupo de otra empresa (data-company-id): fuera entero; sin
-                    // marca de empresa, opción a opción por sus empresas
-                    Array.prototype.forEach.call(select.options, function (opt) {
-                        var group = opt.parentNode && opt.parentNode.tagName === 'OPTGROUP' ? opt.parentNode : null;
-                        var groupCompany = group ? group.dataset.companyId : '';
-                        var outside = groupCompany ? groupCompany !== companyId : !belongs(opt);
-                        if (opt.value !== '' && outside) opt.disabled = true;
-                    });
-                    Array.prototype.forEach.call(select.querySelectorAll('optgroup'), function (group) {
-                        var options = group.querySelectorAll('option');
-                        var anyEnabled = Array.prototype.some.call(options, function (opt) { return !opt.disabled; });
-                        group.hidden = !anyEnabled && options.length > 0;
-                    });
-                }
                 sync();
             },
             // Alta sin referencia: el admin elige agente (obligatorio); el agente no ve el bloque

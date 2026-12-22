@@ -1016,26 +1016,34 @@ async def alerts_page(
         if stage:
             alert_stages[alert.id] = stage
 
-    # Los badges de atención («Volver a llamar · intento N de 3», «Sin gestionar»,
-    # «Sin actividad»; PLAN_RECORDATORIO_SIN_RESPUESTA.md) ya no se pintan en el
-    # listado desde 2026-12-18: siguen en el detalle, la campana, el email y el
-    # filtro «Sin gestionar».
+    # Badge «Sin gestionar · N d hábiles» solo en las alertas Pendientes sin
+    # ninguna gestión desde la asignación (2026-12-21): tiempo hábil desde la
+    # asignación, vencido o no (ámbar si venció, gris si aún no). Los demás
+    # avisos («Volver a llamar», «Sin actividad»; PLAN_RECORDATORIO_SIN_RESPUESTA.md)
+    # no se pintan en el listado desde 2026-12-18: siguen en el detalle, la
+    # campana, el email y el filtro «Sin gestionar».
+    pending_clocks = {}
+    for alert in alerts:
+        if alert.status != AlertStatus.PENDING:
+            continue
+        clock = buyer_attention_service.alert_clock(alert)
+        if clock is not None and clock.never_managed:
+            pending_clocks[alert.id] = clock
 
     # En reserva (PLAN_RESERVA_COMPRADORES.md D8): desde cuándo y si toca revisarla
     reserve_info = _reserve_info(db, [a for a in alerts if a.status == AlertStatus.RESERVED])
 
     # Ceder desde el listado (PLAN_CEDER_COMPRADORES.md §5): solo el agente y
     # solo en las filas que aún puede ceder (abiertas, suyas y en plazo). Los
-    # destinos son de la empresa de la alerta: en la vista unificada, un grupo
-    # por cada empresa con filas cedibles (el JS deja solo el de la fila).
+    # destinos son los agentes de cualquier empresa activa (desde 2026-12-21),
+    # un grupo por empresa, con la activa primero.
     cedable_ids = set()
     cession_groups = []
     if agent:
         now = datetime.utcnow()
-        cedable = [a for a in alerts if assignment.can_cede(a, agent.id, now=now)]
-        cedable_ids = {a.id for a in cedable}
-        for cedable_company_id in sorted({a.company_id for a in cedable}):
-            cession_groups += assignment.assignable_agents_for_cession(db, cedable_company_id, agent.id)
+        cedable_ids = {a.id for a in alerts if assignment.can_cede(a, agent.id, now=now)}
+        if cedable_ids:
+            cession_groups = assignment.assignable_agents_for_cession(db, company.id, agent.id)
 
     response = templates.TemplateResponse(
         request=request,
@@ -1066,6 +1074,7 @@ async def alerts_page(
             "other_company_alerts": other_company_alerts,
             "locked_alert_ids": locked_alert_ids,
             "alert_stages": alert_stages,
+            "pending_clocks": pending_clocks,
             "cedable_ids": cedable_ids,
             "cession_groups": cession_groups,
             # Columna "Fecha": última asignación para todos; el admin ve debajo

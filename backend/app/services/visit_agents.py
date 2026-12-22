@@ -16,12 +16,16 @@ Reglas (PLAN_VISITAS_AGENTES.md §2.3 y decisiones §4):
   principal sigue fijo) si el nuevo tiene firma registrada
   (PLAN_VISITAS_EDITAR_ACOMPANANTE_ADMIN.md §2, decisiones 1-3).
 """
+from typing import Optional
+
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from sqlalchemy.orm import selectinload
 
 from app.core.constants import VisitStatus
 from app.models.agent import Agent
 from app.models.company import Company
+from app.models.user import User
 from app.services.company_scope import active_agents
 from app.services.company_scope import get_agent_in_company
 from app.web.dependencies.auth import get_agent_from_user
@@ -267,4 +271,71 @@ def companion_agent_groups(db: Session, active_company_id: int) -> list[dict]:
     return [
         {"label": ", ".join(names[i] for i in ids), "agents": groups[ids]}
         for ids in ordered
+    ]
+
+
+def agent_groups_by_company(db: Session, active_company_id: int,
+                            exclude_agent_id: Optional[int] = None) -> list[dict]:
+    """Agentes activos agrupados por empresa, un grupo por empresa activa y cada agente una sola vez (2026-12-21).
+
+    Para reasignar, ceder y la baja de agentes: «MOYZA» y «MOES PREMIUM», sin
+    el grupo combinado «MOYZA, MOES PREMIUM» de `companion_agent_groups` (que
+    sigue en visitas). El agente de las dos empresas va al grupo de la empresa
+    principal de su usuario (la de Usuarios); sin usuario o sin principal, al
+    de la empresa activa si pertenece a ella, y si no al de su primera empresa.
+    Primero la empresa activa, luego el resto por id; sin grupos vacíos y sin
+    `exclude_agent_id` (el cedente o el agente que se da de baja).
+
+    Devuelve [{"label": str, "agents": [Agent, ...], "company_id": int}, ...].
+    """
+    companies = (
+        db.query(Company)
+        .filter(Company.is_active.is_(True))
+        .order_by(Company.id)
+        .all()
+    )
+    # Solo activos: los dados de baja no reciben trabajo nuevo (PLAN_BAJA_USUARIOS.md §4.3)
+    agents = (
+        active_agents(db.query(Agent))
+        .options(selectinload(Agent.companies))
+        .filter(Agent.companies.any(Company.is_active.is_(True)))
+        .order_by(Agent.name)
+        .all()
+    )
+    if exclude_agent_id is not None:
+        agents = [a for a in agents if a.id != exclude_agent_id]
+
+    # Empresa principal del usuario de cada ficha (mismo email, como `users_for_agent`)
+    emails = {(a.email or "").strip().lower() for a in agents if (a.email or "").strip()}
+    primary_by_email: dict[str, int] = {}
+    if emails:
+        rows = (
+            db.query(func.lower(User.email), User.primary_company_id)
+            .filter(func.lower(User.email).in_(emails), User.is_active.isnot(False),
+                    User.primary_company_id.isnot(None))
+            .order_by(User.id)
+            .all()
+        )
+        for email, primary_id in rows:
+            primary_by_email.setdefault(email, primary_id)
+
+    active_ids = {c.id for c in companies}
+    members: dict[int, list] = {c.id: [] for c in companies}
+    for agent in agents:
+        own = sorted(c.id for c in agent.companies if c.id in active_ids)
+        if not own:
+            continue
+        primary = primary_by_email.get((agent.email or "").strip().lower())
+        if primary in own:
+            home = primary
+        elif active_company_id in own:
+            home = active_company_id
+        else:
+            home = own[0]
+        members[home].append(agent)
+
+    ordered = sorted(companies, key=lambda c: (c.id != active_company_id, c.id))
+    return [
+        {"label": c.name, "agents": members[c.id], "company_id": c.id}
+        for c in ordered if members[c.id]
     ]

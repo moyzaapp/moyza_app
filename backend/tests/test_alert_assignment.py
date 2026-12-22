@@ -339,9 +339,10 @@ def test_lista_de_agentes_agrupada_por_empresa(ctx):
     groups = svc.assignable_agents(ctx.db, ctx.moyza.id)
     by_agent = {a.id: g["label"] for g in groups for a in g["agents"]}
     assert ctx.carla.id in by_agent and ctx.ana.id in by_agent
-    # Cada agente una sola vez; primero los grupos con la empresa activa
-    assert len(by_agent) == sum(len(g["agents"]) for g in groups)
-    assert "MOYZA" in groups[0]["label"]
+    # Un grupo por empresa (el agente de dos empresas sale en los dos, 2026-12-21);
+    # primero la empresa activa
+    assert [g["label"] for g in groups] == ["MOYZA", "MOES PREMIUM"]
+    assert all(len({a.id for a in g["agents"]}) == len(g["agents"]) for g in groups)
 
 
 # ---------------------------------------------------------------------------
