@@ -498,6 +498,11 @@ def parse_form(form: Mapping) -> tuple:
     values["city"] = geo.normalize_city(form.get("city")) or None
     values["description"] = _clean(form.get("description"))
     values["pais"] = geo.normalize_country(values["pais"])
+    # Marcas manuales «Garaje» / «Venta por cuotas» (casillas del
+    # subapartado «Marcas de la app»; sin marcar = False, como el modal de
+    # Propiedades; PLAN_PROPIEDADES_FORMULARIO_EDITAR.md D4)
+    from app.web.routes.properties import flag_values_from_form
+    values.update(flag_values_from_form(form))
 
     for name in REQUIRED:
         if values.get(name) is None and name not in errors:

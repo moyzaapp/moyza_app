@@ -322,7 +322,8 @@ def test_detalle_venta_sin_perfil_como_antes(env):
     assert "Gestionar su lista" not in html
     assert "const PROFILE_BLOCKS_STAGES = true" in html
     assert 'id="fuPropertyType" data-profile-types data-types-min data-types-error="fuTypesError" data-types-required' in html
-    assert "Datos mínimos: tipo, precio máximo, dormitorios, población y zona (si la población tiene zonas)." in html
+    assert ("Datos mínimos: tipo, precio máximo, dormitorios, población y zona (si la población tiene zonas); "
+            "para terrenos, suelos, parcelas y locales: tipo, precio (mín. o máx.), población y zona.") in html
 
     _add_follow_up(env, env.users["ana"], alert, "SIN_RESPUESTA")
     response, html = _detail(env, env.users["ana"], alert)

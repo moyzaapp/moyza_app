@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.core import geo
 from app.core.constants import AlertStatus
 from app.core.constants import PhoneCountryCodes
+from app.core.constants import PropertyFlag
 from app.core.constants import PropertyInteractionType
 from app.core.constants import PropertySource
 from app.core.constants import PropertyStatus
@@ -113,6 +114,8 @@ _FIELD_LABELS = {
     "report_frequency": "Frecuencia informe",
     "report_day": "Día informe",
     "report_hour": "Hora informe",
+    # Marcas manuales del admin (PLAN_PROPIEDADES_MARCAS_GARAJE_CUOTAS.md D3)
+    **PropertyFlag.LABELS,
 }
 
 
@@ -134,6 +137,13 @@ def _build_change_logs(property_obj, new_values: dict, user_id: int, db) -> list
 
         old_str = _str(old_val)
         new_str = _str(new_val)
+
+        # Marcas manuales (PLAN_PROPIEDADES_FORMULARIO_EDITAR.md D3): «Sí» / «No»
+        # en el historial, como el bloque «Marcas» del detalle
+        if field in PropertyFlag.ALL:
+            if bool(old_val) == bool(new_val):
+                continue
+            old_str, new_str = _yes_no(old_val), _yes_no(new_val)
 
         if old_str == new_str:
             continue
@@ -160,6 +170,45 @@ def _build_change_logs(property_obj, new_values: dict, user_id: int, db) -> list
         ))
 
     return logs
+
+
+def _property_flag_items() -> list[dict]:
+    """Marcas manuales para las plantillas (PLAN_PROPIEDADES_MARCAS_GARAJE_CUOTAS.md §3.2).
+
+    [{"name", "label", "badge", "filter"}] en el orden de `PropertyFlag.ALL`:
+    la columna, la etiqueta del bloque «Marcas», el texto del badge y el
+    nombre del filtro del listado. Todo sale de `PropertyFlag`.
+    """
+    return [
+        {
+            "name": flag,
+            "label": PropertyFlag.LABELS[flag],
+            "badge": PropertyFlag.BADGES[flag],
+            "filter": PropertyFlag.FILTERS[flag],
+        }
+        for flag in PropertyFlag.ALL
+    ]
+
+
+def _yes_no(value) -> str:
+    return "Sí" if value else "No"
+
+
+_CHECKED_VALUES = ("true", "1", "on", "yes")
+
+
+def flag_values_from_form(form) -> dict:
+    """Casillas de las marcas manuales de un formulario: {columna: bool}.
+
+    Modal de Propiedades y formulario Off-Market (PLAN_PROPIEDADES_FORMULARIO_EDITAR.md
+    D3, D4). Una casilla sin marcar no viaja: cuenta como False. Se lee del
+    formulario (y no con `Form(False)`) para que las llamadas en proceso de los
+    tests, que no pasan estos argumentos, no tomen el `FieldInfo` por un True.
+    """
+    return {
+        flag: str(form.get(flag) or "").strip().lower() in _CHECKED_VALUES
+        for flag in PropertyFlag.ALL
+    }
 
 
 def _public_url_field(form) -> tuple[dict, str | None]:
@@ -236,6 +285,9 @@ def _readonly_property_rows(query, search: str, include_address: bool = True) ->
             Property.estado_inmueble,
             # Badge «Off-market» (PLAN_PROPIEDADES_OFF_MARKET.md D5, D6)
             Property.source,
+            # Badges de las marcas manuales (PLAN_PROPIEDADES_MARCAS_GARAJE_CUOTAS.md D5)
+            Property.garage_optional,
+            Property.installment_sale,
         )
         .order_by(Property.price.desc().nullslast(), Property.title.asc())
         .all()
@@ -393,8 +445,10 @@ async def properties_page(
     # el del CRM no está en su diccionario, PLAN_PROPIEDAD_SIN_AGENTE_ETL.md §4;
     # para un agente es un filtro desconocido y cae en toda la cartera) |
     # 'off_market' (altas de la sección Off-Market, admin y agente;
-    # PLAN_PROPIEDADES_OFF_MARKET.md D17).
-    allowed_filters = ("activas", "no_disponible", "revision", "off_market")
+    # PLAN_PROPIEDADES_OFF_MARKET.md D17) |
+    # 'garaje_opcional' / 'venta_cuotas' (marcas manuales del admin, admin y
+    # agente; PLAN_PROPIEDADES_MARCAS_GARAJE_CUOTAS.md D4, `PropertyFlag.FILTERS`).
+    allowed_filters = ("activas", "no_disponible", "revision", "off_market", *PropertyFlag.FILTERS.values())
     if admin_view:
         allowed_filters += ("sin_agente",)
     filtro = filtro if filtro in allowed_filters else ""
@@ -539,6 +593,10 @@ async def properties_page(
     # El agente, las suyas (base_query ya va por su captador)
     is_off_market = Property.source == PropertySource.OFF_MARKET
     off_market_count = base_query.filter(is_off_market).count()
+    # Marcas manuales (PLAN_PROPIEDADES_MARCAS_GARAJE_CUOTAS.md D4): como
+    # «Off-market», no archivadas en cualquier estado; el agente, las suyas
+    garage_optional_count = base_query.filter(Property.garage_optional.is_(True)).count()
+    installment_sale_count = base_query.filter(Property.installment_sale.is_(True)).count()
 
     search = (request.query_params.get("search") or "").strip()
 
@@ -556,6 +614,9 @@ async def properties_page(
         filtered_query = filtered_query.filter(Property.agent_id.is_(None))
     elif filtro == "off_market":
         filtered_query = filtered_query.filter(is_off_market)
+    elif PropertyFlag.for_filter(filtro):
+        flag_column = getattr(Property, PropertyFlag.for_filter(filtro))
+        filtered_query = filtered_query.filter(flag_column.is_(True))
 
     if search:
         pattern = f"%{search}%"
@@ -681,6 +742,9 @@ async def properties_page(
             "review_count": review_count,
             "no_agent_count": no_agent_count,
             "off_market_count": off_market_count,
+            "garage_optional_count": garage_optional_count,
+            "installment_sale_count": installment_sale_count,
+            "property_flags": _property_flag_items(),
             "filtro": filtro,
             "search": search,
             "can_create": can_create,
@@ -765,7 +829,9 @@ async def create_property(
             status=PropertyStatus.ACTIVE,
             company_id=company.id,
             **external_fields,
-            **public_url_fields
+            **public_url_fields,
+            # Marcas del bloque «Gestión en la app» (PLAN_PROPIEDADES_FORMULARIO_EDITAR.md D3)
+            **flag_values_from_form(form)
         )
 
         db.add(property_item)
@@ -805,6 +871,13 @@ async def update_property(
     report_hour: int = Form(None),
     db: Session = Depends(get_db)
 ):
+
+    # El modal «Editar» es solo del admin (PLAN_PROPIEDADES_FORMULARIO_EDITAR.md D1):
+    # el botón ya no se pinta para un agente y esto cubre peticiones manipuladas
+    if not is_admin(getattr(request.state, "user", None)):
+        response = RedirectResponse(url=f"/properties/{property_id}", status_code=302)
+        set_flash(response, "error", "Solo el administrador puede editar propiedades")
+        return response
 
     if not PropertyStatus.is_valid(status):
         logger.warning(
@@ -891,7 +964,8 @@ async def update_property(
             "report_day": report_day,
             "report_hour": report_hour,
         }
-        all_new = {**new_core, **external_fields, **public_url_fields}
+        # Marcas manuales (D3): van al historial con «Sí» / «No» como el resto
+        all_new = {**new_core, **external_fields, **public_url_fields, **flag_values_from_form(form)}
 
         change_logs = _build_change_logs(property, all_new, user_id, db)
 
@@ -1137,6 +1211,7 @@ async def property_detail(
             "review_comment_max": property_review_service.COMMENT_MAX,
             "matches_count": matches_count,
             "off_market": off_market,
+            "property_flags": _property_flag_items(),
         }
     )
 
@@ -1222,6 +1297,76 @@ def _off_market_block(prop, admin_view: bool, flash_messages=None) -> dict:
         "photo_flashes": flashes["off-market-photos"],
         "document_flashes": flashes["off-market-documents"],
     }
+
+
+# ---------------------------------------------------------------------------
+# Marcas manuales del admin (PLAN_PROPIEDADES_MARCAS_GARAJE_CUOTAS.md D2, D3)
+# ---------------------------------------------------------------------------
+
+@router.post("/properties/{property_id}/flags")
+async def update_property_flags(
+    property_id: int,
+    request: Request,
+    garage_optional: bool = Form(False),
+    installment_sale: bool = Form(False),
+    db: Session = Depends(get_db),
+):
+    """Bloque «Marcas» del detalle: «Garaje» y «Venta por cuotas».
+
+    Solo el admin, sobre una propiedad de la empresa activa (del CRM u
+    Off-Market). Cada marca que cambia se apunta en el historial con «Sí» /
+    «No»; si no cambia ninguna, flash informativo y nada en el historial. Una
+    casilla sin marcar no llega en el formulario: cuenta como False.
+    """
+    detail_url = f"/properties/{property_id}"
+    if not is_admin(request.state.user):
+        response = RedirectResponse(url=detail_url, status_code=303)
+        set_flash(response, "error", "Solo el administrador puede marcar el garaje o la venta por cuotas.")
+        return response
+
+    property_item = get_property_in_company(db, property_id, get_company_ids(request))
+    if not property_item:
+        response = RedirectResponse(url="/properties", status_code=303)
+        set_flash(response, "error", "Propiedad no encontrada")
+        return response
+
+    new_values = {
+        PropertyFlag.GARAGE_OPTIONAL: bool(garage_optional),
+        PropertyFlag.INSTALLMENT_SALE: bool(installment_sale),
+    }
+    user_id = request.state.user.id
+    logs = []
+    for flag, new_value in new_values.items():
+        old_value = bool(getattr(property_item, flag))
+        if old_value == new_value:
+            continue
+        logs.append(PropertyChangeLog(
+            property_id=property_item.id,
+            field_name=flag,
+            field_label=_FIELD_LABELS[flag],
+            old_value=_yes_no(old_value),
+            new_value=_yes_no(new_value),
+            changed_by_id=user_id,
+        ))
+        setattr(property_item, flag, new_value)
+
+    response = RedirectResponse(url=detail_url, status_code=303)
+    if not logs:
+        set_flash(response, "info", "Sin cambios en las características extra")
+        return response
+
+    try:
+        db.add_all(logs)
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.exception("Error guardando las marcas de la propiedad: property_id=%s", property_id)
+        response = RedirectResponse(url=detail_url, status_code=303)
+        set_flash(response, "error", "Ocurrió un error al guardar las características extra")
+        return response
+
+    set_flash(response, "success", "Características extra guardadas")
+    return response
 
 
 # ---------------------------------------------------------------------------

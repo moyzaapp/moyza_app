@@ -8,6 +8,9 @@ de antes se sigue aceptando. Mismo entorno que tests/test_profile_elevator.py.
 
     cd backend && python -m pytest tests/test_profile_types.py -q
 """
+import pytest
+
+from app.core.constants import PropertyTypeGroup
 from app.services import buyer_matching
 from tests.test_alert_search import (  # noqa: F401  (env es un fixture)
     BACKEND,
@@ -163,3 +166,94 @@ def test_migracion_property_types():
     text = path.read_text(encoding="utf-8")
     assert "revision = 'o1v2a3b4c5d6'" in text and "down_revision = 'n0u1z2a3b4c5'" in text
     assert "sa.Column('property_types', sa.JSON(), nullable=True)" in text
+
+
+# ---------------------------------------------------------------------------
+# Tipos sin dormitorios: terrenos, suelos, parcelas y locales
+# (PLAN_PERFIL_TERRENOS_LOCALES.md, D1-D3)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("name, expected", [
+    ("Terreno", True), ("terreno rústico", True), ("LOCAL COMERCIAL", True), ("Local", True),
+    ("Solar", True), ("Solar urbano", True), ("Parcela", True), ("Suelo urbano", True),
+    ("Lócal", True),                                  # sin distinguir acentos
+    # Fuera del grupo por decisión del usuario (D1): nave, oficina, garaje, trastero
+    ("Piso", False), ("Nave", False), ("Nave industrial", False), ("Oficina", False), ("Garaje", False),
+    ("Trastero", False), ("Casa", False), ("", False), ("   ", False), (None, False),
+    # «Localidad» contiene «local» y entra en el grupo: se acepta a sabiendas porque
+    # no es un tipo de inmueble real del CRM (la regla es «contiene la palabra», D1)
+    ("Localidad", True),
+])
+def test_grupo_sin_dormitorios(name, expected):
+    assert PropertyTypeGroup.without_bedrooms(name) is expected
+
+
+def test_textos_del_grupo():
+    assert PropertyTypeGroup.NO_BEDROOMS_KEYWORDS == ("terreno", "suelo", "parcela", "solar", "local")
+    assert PropertyTypeGroup.NO_BEDROOMS_TEXT == "terrenos, suelos, parcelas y locales"
+
+
+@pytest.mark.parametrize("types, relaxed, m2", [
+    ([], False, False),
+    (None, False, False),
+    (["Terreno"], True, True),
+    (["Local comercial", "Parcela"], True, True),
+    (["Piso", "Local"], False, True),                 # mezcla: regla normal, pero con m²
+    (["Piso", "Casa"], False, False),
+    (["Terreno", ""], True, True),                    # vacíos no cuentan
+])
+def test_regla_relajada_y_m2(types, relaxed, m2):
+    assert buyer_matching.types_without_bedrooms(types) is relaxed
+    assert buyer_matching.m2_applies(types) is m2
+
+
+def test_apply_profile_guarda_m2_solo_con_tipos_del_grupo():
+    """D3: m² solo si algún tipo marcado es del grupo; si no, NULL (un valor oculto nunca filtra)."""
+    criteria = _new()
+    buyer_matching.apply_profile(criteria, property_types=["Terreno"], min_m2="500", max_m2="1000")
+    assert (criteria.min_m2, criteria.max_m2) == (500, 1000)
+    buyer_matching.apply_profile(criteria, property_types=["Piso", "Local"], min_m2="80", max_m2="")
+    assert (criteria.min_m2, criteria.max_m2) == (80, None)
+    # Con Piso solo: los m² enviados (y los ya guardados) quedan NULL
+    buyer_matching.apply_profile(criteria, property_types=["Piso"], min_m2="500", max_m2="1000")
+    assert (criteria.min_m2, criteria.max_m2) == (None, None)
+    # Sin enviar los m² también se vacían
+    buyer_matching.apply_profile(criteria, property_types=["Terreno"], min_m2="500")
+    buyer_matching.apply_profile(criteria, property_types=["Terreno"])
+    assert (criteria.min_m2, criteria.max_m2) == (None, None)
+
+
+@pytest.mark.parametrize("fields, summary", [
+    (dict(property_types=["Terreno"], cities=["Jaén"], min_m2=500, min_price=50000),
+     "Terreno · Jaén · ≥ 500 m² · ≥ 50.000 €"),
+    (dict(property_types=["Local"], max_m2=1000, max_price=200000), "Local · ≤ 1.000 m² · ≤ 200.000 €"),
+    (dict(property_types=["Parcela"], min_m2=500, max_m2=1000), "Parcela · 500-1.000 m²"),
+    (dict(property_types=["Solar"], min_m2=750, max_m2=750), "Solar · 750 m²"),
+    # Tras los dormitorios
+    (dict(property_types=["Piso", "Local"], max_bedrooms=3, min_m2=1200, max_price=300000),
+     "Piso, Local · ≤ 3 dorm · ≥ 1.200 m² · ≤ 300.000 €"),
+    # m² antiguos en un perfil sin tipos del grupo: ni filtran ni salen
+    (dict(property_types=["Piso"], min_m2=80, max_price=150000), "Piso · ≤ 150.000 €"),
+])
+def test_resumen_con_m2(fields, summary):
+    """D5: tramo de m² tras los dormitorios, enteros con separador de miles."""
+    assert buyer_matching.criteria_summary(_new(**fields)) == summary
+
+
+def test_cruce_con_m2(env):
+    """D4: construidos o, si faltan, útiles; sin ninguno no cumple. Solo con tipos del grupo."""
+    for key, kind in (("ana", "Local"), ("bea", "Local"), ("cara", "Local"), ("moes", "Local")):
+        env.props[key].property_type = kind
+    env.props["ana"].m2_construidos = 600      # útiles 50: manda construidos
+    env.props["bea"].m2_construidos = None     # útiles 200
+    env.props["cara"].m2_construidos = None
+    env.props["cara"].m2_utiles = None         # sin superficie
+    env.props["moes"].m2_construidos = 450     # útiles 60
+    env.db.commit()
+    assert _titles(env, _new(property_types=["Local"], min_m2=300)) == ["Piso Centro", "Piso MOES"]
+    assert _titles(env, _new(property_types=["Local"], max_m2=500)) == ["Piso Bea", "Piso MOES"]
+    assert _titles(env, _new(property_types=["Local"], min_m2=200, max_m2=500)) == ["Piso Bea", "Piso MOES"]
+    assert _titles(env, _new(property_types=["Local"])) == ["Casa Cara", "Piso Bea", "Piso Centro", "Piso MOES"]
+    # Perfil sin tipos del grupo con m² antiguos: no filtran
+    assert len(_titles(env, _new(min_m2=100000))) == 4

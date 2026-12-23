@@ -1,3 +1,6 @@
+import unicodedata
+
+
 class CompanyCode:
     """Claves estables de las empresas internas (columna `companies.code`).
 
@@ -174,6 +177,40 @@ class PropertySource:
     @classmethod
     def label(cls, value: str) -> str:
         return cls.LABELS.get(value, value or "")
+
+
+class PropertyFlag:
+    """Marcas manuales del admin sobre una propiedad (PLAN_PROPIEDADES_MARCAS_GARAJE_CUOTAS.md).
+
+    Cada marca es una columna Boolean de `properties` con el mismo nombre que su
+    valor. Única fuente de la etiqueta (bloque «Marcas» del detalle e historial
+    de cambios), del nombre del filtro del listado (`?filtro=`) y del texto del
+    badge de la fila y la cabecera del detalle. El ETL no las escribe.
+    """
+    GARAGE_OPTIONAL = "garage_optional"
+    INSTALLMENT_SALE = "installment_sale"
+
+    ALL = (GARAGE_OPTIONAL, INSTALLMENT_SALE)
+
+    LABELS = {
+        GARAGE_OPTIONAL: "Garaje",
+        INSTALLMENT_SALE: "Venta por cuotas",
+    }
+
+    FILTERS = {
+        GARAGE_OPTIONAL: "garaje_opcional",
+        INSTALLMENT_SALE: "venta_cuotas",
+    }
+
+    BADGES = {
+        GARAGE_OPTIONAL: "Garaje",
+        INSTALLMENT_SALE: "Cuotas",
+    }
+
+    @classmethod
+    def for_filter(cls, filtro: str | None) -> str | None:
+        """La marca (nombre de columna) de un `filtro` del listado, o None."""
+        return next((flag for flag, name in cls.FILTERS.items() if name == filtro), None)
 
 
 class PropertyOrientation:
@@ -543,6 +580,37 @@ class TerracePreference:
     @classmethod
     def choices(cls) -> tuple[tuple[str, str], ...]:
         return ((cls.ANY, "Indiferente"), (cls.YES, "Con terraza"))
+
+
+class PropertyTypeGroup:
+    """Tipos de inmueble sin dormitorios (PLAN_PERFIL_TERRENOS_LOCALES.md, D1).
+
+    Los tipos del perfil son los valores de `properties.property_type` que
+    escribe el CRM (no hay lista fija), así que el grupo se reconoce por
+    palabra clave: un tipo es del grupo si su nombre contiene alguna de
+    `NO_BEDROOMS_KEYWORDS`, sin distinguir mayúsculas ni acentos («Local
+    comercial», «Terreno rústico», «LOCAL», «Solar urbano»). Nave, oficina,
+    garaje y trastero NO entran (decisión del usuario). Si el CRM usa otra
+    palabra (p. ej. «Finca rústica»), basta ampliar la tupla.
+
+    Lo usan `buyer_matching` (regla relajada de mínimos, D2; m², D3) y el
+    formulario del perfil (`data-no-bedrooms`).
+    """
+    NO_BEDROOMS_KEYWORDS = ("terreno", "suelo", "parcela", "solar", "local")
+    # Texto de las ayudas «Datos mínimos: …» (D8)
+    NO_BEDROOMS_TEXT = "terrenos, suelos, parcelas y locales"
+
+    @staticmethod
+    def _fold(text) -> str:
+        """Minúsculas y sin acentos (NFKD), para comparar con las palabras clave."""
+        decomposed = unicodedata.normalize("NFKD", str(text or ""))
+        return "".join(ch for ch in decomposed if not unicodedata.combining(ch)).casefold()
+
+    @classmethod
+    def without_bedrooms(cls, name) -> bool:
+        """¿El tipo `name` es de los que no tienen dormitorios? Vacío o None → False."""
+        folded = cls._fold(name).strip()
+        return bool(folded) and any(keyword in folded for keyword in cls.NO_BEDROOMS_KEYWORDS)
 
 
 class ContractType:

@@ -147,3 +147,65 @@ class TestLabels:
             "desde el viernes 4 de diciembre a las 14:00 hasta el viernes 11 de diciembre "
             "de 2026 a las 14:00 (hora de Madrid)"
         )
+
+
+# Viernes 11 y 18 dic 2026 14:00 Madrid (invierno): semanas de la captación de ejemplo
+DEC_11 = datetime(2026, 12, 11, 13, 0)
+DEC_18 = datetime(2026, 12, 18, 13, 0)
+FRI_18 = date(2026, 12, 18)
+
+
+class TestRecordMoment:
+    """Momento de un registro manual (PLAN_CAPTACIONES_HORA_REGISTRO.md, D1)."""
+
+    def test_viernes_registrado_ese_dia_por_la_manana_es_de_la_semana_anterior(self):
+        created = madrid(2026, 12, 18, 11, 37)            # 10:37 UTC
+        assert bw.record_moment(FRI_18, created) == created
+        assert bw.record_week_start(FRI_18, created) == DEC_11
+
+    def test_viernes_registrado_ese_dia_por_la_tarde_es_de_la_semana_nueva(self):
+        created = madrid(2026, 12, 18, 15, 0)
+        assert bw.record_moment(FRI_18, created) == created
+        assert bw.record_week_start(FRI_18, created) == DEC_18
+
+    def test_corte_exacto_de_las_14_00(self):
+        assert bw.record_week_start(FRI_18, madrid(2026, 12, 18, 13, 59, 59)) == DEC_11
+        assert bw.record_week_start(FRI_18, madrid(2026, 12, 18, 14, 0)) == DEC_18
+
+    def test_registrado_otro_dia_es_la_fecha_a_las_14_00_de_madrid(self):
+        # El lunes registra el viernes: viernes 14:00 Madrid, semana nueva
+        monday = madrid(2026, 12, 21, 9, 0)
+        assert bw.record_moment(FRI_18, monday) == DEC_18
+        assert bw.record_week_start(FRI_18, monday) == DEC_18
+        # Jueves registrado otro día: semana del viernes anterior
+        thursday = date(2026, 12, 17)
+        assert bw.record_moment(thursday, monday) == datetime(2026, 12, 17, 13, 0)
+        assert bw.record_week_start(thursday, monday) == DEC_11
+        # Coincide siempre con la regla de las fechas sin hora
+        for offset in range(-10, 10):
+            day = FRI_18 + timedelta(days=offset)
+            assert bw.record_week_start(day, monday + timedelta(days=30)) == bw.week_start_for_date(day)
+
+    def test_jueves_registrado_ese_dia_sigue_en_su_semana(self):
+        assert bw.record_week_start(date(2026, 12, 17), madrid(2026, 12, 17, 20, 0)) == DEC_11
+
+    @pytest.mark.parametrize("day, expected", [
+        (date(2026, 3, 27), datetime(2026, 3, 27, 13, 0)),    # viernes antes del cambio (CET)
+        (date(2026, 3, 29), datetime(2026, 3, 29, 12, 0)),    # domingo del cambio (CEST)
+        (date(2026, 4, 3), datetime(2026, 4, 3, 12, 0)),      # viernes después (CEST)
+        (date(2026, 10, 23), datetime(2026, 10, 23, 12, 0)),  # viernes antes del cambio (CEST)
+        (date(2026, 10, 25), datetime(2026, 10, 25, 13, 0)),  # domingo del cambio (CET)
+        (date(2026, 10, 30), datetime(2026, 10, 30, 13, 0)),  # viernes después (CET)
+    ])
+    def test_cambio_de_hora_14_00_de_madrid_bien_convertido(self, day, expected):
+        other_day = datetime(2027, 1, 15, 10, 0)
+        assert bw.record_moment(day, other_day) == expected
+
+    def test_medianoche_de_madrid_cuenta_como_mismo_dia(self):
+        # Sábado 19 a las 00:30 Madrid = viernes 18 a las 23:30 UTC
+        created = madrid(2026, 12, 19, 0, 30)
+        assert created == datetime(2026, 12, 18, 23, 30)
+        assert bw.record_moment(date(2026, 12, 19), created) == created
+        assert bw.record_week_start(date(2026, 12, 19), created) == DEC_18
+        # Con fecha del viernes, ese registro ya es de otro día (sábado en Madrid)
+        assert bw.record_moment(FRI_18, created) == DEC_18

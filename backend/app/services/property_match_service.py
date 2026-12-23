@@ -115,7 +115,11 @@ def candidate_alerts(db: Session, prop) -> list:
                                  BuyerSearchCriteria.business_type == prop.business_type))
     else:
         query = query.filter(BuyerSearchCriteria.business_type.is_(None))
-    # Precio máximo (mínimo del perfil completo): la propiedad no puede pasarlo
+    # Precio máximo del perfil, si lo tiene: la propiedad no puede pasarlo. Ya no
+    # es siempre un mínimo del perfil completo (terrenos, suelos, parcelas y
+    # locales pueden ir solo con precio mínimo, PLAN_PERFIL_TERRENOS_LOCALES.md
+    # D2): sin máximo, la alerta pasa y el mínimo lo comprueba
+    # criteria_matches_property
     if prop.price is not None:
         query = query.filter(or_(BuyerSearchCriteria.max_price.is_(None),
                                  BuyerSearchCriteria.max_price >= prop.price))

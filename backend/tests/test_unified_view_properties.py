@@ -6,8 +6,10 @@ Propiedades, clientes e informes en la vista unificada del agente
   propiedades" las suyas de las dos, con distintivo; el inventario sale en
   una pestaña "Resto de {empresa}" por cada una (sin "Propiedades de
   {otra}": las dos son suyas) y con la calle visible.
-- Edita una propiedad de la empresa que no es su principal; cliente y
-  captador tienen que ser de la empresa de la propiedad.
+- Editar propiedades (modal del listado) es solo del admin
+  (PLAN_PROPIEDADES_FORMULARIO_EDITAR.md D1): el agente no ve el botón ni el
+  modal y la ruta le rechaza. Al editar, cliente y captador tienen que ser de
+  la empresa de la propiedad.
 - El alta de propiedades y de clientes sigue siendo solo del admin, en la
   empresa activa.
 - Clientes e informes: los de sus dos empresas, con distintivo.
@@ -147,12 +149,12 @@ def _properties(ctx, user, tab="mine", company_id=None, cookie_company=None):
     return response, response.body.decode("utf-8")
 
 
-def _update(ctx, user, prop, client_id=None, agent_id=None, title="PYTEST-UPROP EDITADA"):
+def _update(ctx, user, prop, client_id=None, agent_id=None, title="PYTEST-UPROP EDITADA", cookie_company=None):
     from app.web.routes.properties import update_property
     form = {"property_id": prop.id, "title": title, "price": "123000", "status": "Activa",
             "address": prop.address, "city": "Jaén", "description": "",
             "client_id": client_id or prop.client_id, "agent_id": agent_id or prop.agent_id}
-    request = _request(ctx, user, "/properties/update", "POST", form=form)
+    request = _request(ctx, user, "/properties/update", "POST", form=form, cookie_company=cookie_company)
     return asyncio.run(update_property(
         request, property_id=prop.id, title=title, price=123000.0, client_id=form["client_id"],
         agent_id=form["agent_id"], address=prop.address, city="Jaén", description="", status="Activa",
@@ -182,9 +184,8 @@ def test_mis_propiedades_de_las_dos_empresas_con_distintivo(ctx):
     assert "Resto de MOYZA" in tabs and "Resto de MOES PREMIUM" in tabs
     assert "Propiedades de MOES PREMIUM" not in tabs and "Resto de propiedades" not in tabs
     assert response.context["other_company_tabs"] == []
-    # El formulario de edición trae clientes y agentes de las dos, con su empresa
-    assert f'data-company-id="{ctx.moes.id}"' in html
-    assert f'data-companies="{ctx.moes.id}"' in html and f'data-companies="{ctx.moyza.id}"' in html
+    # Editar es solo del admin (PLAN_PROPIEDADES_FORMULARIO_EDITAR.md D1): ni botón ni modal
+    assert "editPropertyFromButton" not in html and 'id="propertyModal"' not in html
 
 
 def test_resto_por_empresa_con_calle(ctx):
@@ -225,28 +226,38 @@ def test_admin_sin_cambios(ctx):
 # Edición y alta
 # ---------------------------------------------------------------------------
 
-def test_edita_la_propiedad_de_la_empresa_que_no_es_la_principal(ctx):
+def test_agente_no_edita_ni_las_suyas(ctx):
+    """PLAN_PROPIEDADES_FORMULARIO_EDITAR.md D1: ni la de su empresa principal ni la de la otra."""
+    for prop in (ctx.props.laura_moes, ctx.props.laura_moyza):
+        response = _update(ctx, ctx.user, prop)
+        assert response.status_code == 302 and response.headers["location"] == f"/properties/{prop.id}"
+        flash = _flash(response)
+        assert flash["category"] == "error" and flash["message"] == "Solo el administrador puede editar propiedades"
+        ctx.db.refresh(prop)
+        assert prop.title != "PYTEST-UPROP EDITADA"
+
+
+def test_admin_edita_con_cliente_y_captador_de_la_empresa_de_la_propiedad(ctx):
     prop = ctx.props.laura_moes
-    response = _update(ctx, ctx.user, prop)
+    response = _update(ctx, ctx.admin, prop, cookie_company="MOES")
     assert response.status_code == 302 and _flash(response)["category"] == "success"
     ctx.db.refresh(prop)
     assert prop.title == "PYTEST-UPROP EDITADA" and prop.company_id == ctx.moes.id
 
     # Cliente de otra empresa que la de la propiedad: error y nada cambia
-    response = _update(ctx, ctx.user, prop, client_id=ctx.moyza_client.id, title="PYTEST-UPROP MAL")
+    response = _update(ctx, ctx.admin, prop, client_id=ctx.moyza_client.id, title="PYTEST-UPROP MAL",
+                       cookie_company="MOES")
     flash = _flash(response)
     assert flash["category"] == "error" and flash["message"] == "El cliente seleccionado no pertenece a MOES PREMIUM"
     # Captador que no está en la empresa de la propiedad
-    response = _update(ctx, ctx.user, prop, agent_id=ctx.sol.id, title="PYTEST-UPROP MAL")
+    response = _update(ctx, ctx.admin, prop, agent_id=ctx.sol.id, title="PYTEST-UPROP MAL", cookie_company="MOES")
     assert _flash(response)["message"] == "El agente seleccionado no pertenece a MOES PREMIUM"
     ctx.db.refresh(prop)
     assert prop.title == "PYTEST-UPROP EDITADA"
 
 
-def test_vista_por_empresa_no_edita_la_de_la_otra(ctx):
-    ctx.user.company_switch_enabled = True
-    ctx.db.flush()
-    response = _update(ctx, ctx.user, ctx.props.laura_moes)
+def test_admin_no_edita_la_de_otra_empresa_que_la_activa(ctx):
+    response = _update(ctx, ctx.admin, ctx.props.laura_moes, cookie_company="MOYZA")
     assert _flash(response)["message"] == "Propiedad no encontrada"
 
 

@@ -58,6 +58,7 @@ from app.models.agent import Agent
 from app.models.agent_performance_report import AgentPerformanceReport
 from app.models.agent_performance_target import AgentPerformanceTarget
 from app.models.closing import Closing
+from app.models.closing import closing_moment_sql
 from app.models.company import Company
 from app.models.property import Property
 from app.models.property_alert import PropertyAlert
@@ -581,7 +582,9 @@ class PerformanceReportService:
 
             def build(query):
                 # `closed_on` es una fecha: frente a los límites del período
-                # (00:00:00 y 23:59:59) entra el día entero
+                # (00:00:00 y 23:59:59) entra el día entero. En la semana
+                # comercial decide el momento del registro
+                # (`_scoped_indicator_query`, PLAN_CAPTACIONES_HORA_REGISTRO.md)
                 return query.select_from(Closing).filter(Closing.kind == manual_kind)
             return Closing.agent_id, Closing.closed_on, Closing.business_type, Closing.company_id, build
 
@@ -619,10 +622,17 @@ class PerformanceReportService:
         agent_col, date_col, _type_col, company_col, build = spec
         company_id = self._require_company()
         if isinstance(date_col.type, Date):
-            # Columna de fecha sin hora (registros manuales): se compara con días, no con
-            # instantes. En la semana comercial, de viernes a jueves (fechas de Madrid):
-            # el viernes es de la semana que empieza ese día a las 14:00
-            period_start, period_end = business_week.day_bounds(period_start, period_end)
+            if date_col is Closing.closed_on and business_week.is_business_week_bounds(period_start, period_end):
+                # Semana comercial: decide el momento del registro
+                # (PLAN_CAPTACIONES_HORA_REGISTRO.md, D1-D2), un instante UTC que
+                # se compara con los límites: la hora de registro si se registró
+                # el mismo día de `closed_on` y, si no, `closed_on` a las 14:00
+                # de Madrid (el viernes abre semana, como siempre)
+                date_col = closing_moment_sql()
+            else:
+                # Mes, año y semanas antiguas: columna de fecha sin hora
+                # (registros manuales), se compara con días, no con instantes
+                period_start, period_end = business_week.day_bounds(period_start, period_end)
         query = build(query).filter(
             agent_col.in_(list(agent_ids)),
             date_col >= period_start,
@@ -1100,6 +1110,13 @@ class PerformanceReportService:
         dates = cls.date_range_text(period_start, period_end)
         # Registros manuales (fecha sin hora): los días que cuentan, como en `_scoped_indicator_query`
         days = cls.date_range_text(*business_week.day_bounds(period_start, period_end))
+        if business_week.is_business_week_bounds(period_start, period_end):
+            # En la semana comercial decide el momento del registro
+            # (PLAN_CAPTACIONES_HORA_REGISTRO.md, D1); en mes y año, solo la fecha
+            days += (
+                "; un registro hecho el mismo día de su fecha cuenta por la hora de "
+                "registro (corte: viernes 14:00)"
+            )
         label = PerformanceObjectives.LABELS.get(indicator, indicator)
 
         if indicator == "contactos":
@@ -1355,7 +1372,13 @@ class PerformanceReportService:
         for agent in agents:
             self.freeze_report(agent.id, period_type, period_start, period_end)
 
-    def refresh_manual_snapshot(self, indicator: str, agent_id: int, day: date) -> list:
+    def refresh_manual_snapshot(
+        self,
+        indicator: str,
+        agent_id: int,
+        day: date,
+        created_at: Optional[datetime] = None,
+    ) -> list:
         """Recalcula un indicador manual en los snapshots congelados que contienen `day`.
 
         Se llama al registrar o borrar un resultado manual (cierre, captación o
@@ -1367,6 +1390,13 @@ class PerformanceReportService:
         venta y alquiler); el resto del snapshot (y `locked_at`) no se toca.
         Un indicador fuera de `MANUAL_INDICATORS` (cálculo automático) no se
         recalcula. Devuelve los snapshots tocados.
+
+        Semana (PLAN_CAPTACIONES_HORA_REGISTRO.md, D5): la del *momento* del
+        registro (`business_week.record_week_start(day, created_at)`), que
+        para un viernes registrado ese mismo día antes de las 14:00 es la
+        semana que acaba ese viernes; sin `created_at`, la de
+        `week_start_for_date(day)` como antes. Además, la semana antigua
+        (lunes) si existiera. Mes y año, siempre por `day` (D2).
         """
         self._require_company()
         if indicator not in MANUAL_INDICATORS:
@@ -1376,9 +1406,14 @@ class PerformanceReportService:
         starts = []
         for period_type in MANUAL_SNAPSHOT_PERIODS[indicator]:
             if period_type == PeriodType.WEEKLY:
-                # Semana comercial del día (viernes a jueves) y, si el día es de
+                # Semana comercial del momento del registro y, si el día es de
                 # antes del cambio, la semana antigua (lunes) de su snapshot congelado
-                starts.append((period_type, business_week.week_start_for_date(day)))
+                week_start = (
+                    business_week.record_week_start(day, created_at)
+                    if created_at is not None
+                    else business_week.week_start_for_date(day)
+                )
+                starts.append((period_type, week_start))
                 starts.append((period_type, moment - timedelta(days=moment.weekday())))
             else:
                 starts.append((period_type, self.normalize_start(period_type, moment)))

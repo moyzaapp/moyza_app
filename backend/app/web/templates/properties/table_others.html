@@ -112,7 +112,7 @@
                        (PLAN_ENVIO_PROPIEDAD_COMPRADOR.md §4.2; `public_url` viene calculado en la fila) #}
                     <div class="flex items-center gap-2">
                         <div class="flex flex-col min-w-0 flex-1">
-                            <span class="font-medium">{{ property.title }}{% if property.is_off_market %} {{ ui.badge("Off-market", "blue", extra="ml-1 whitespace-nowrap") }}{% endif %}</span>
+                            <span class="font-medium">{{ property.title }}{% if property.is_off_market %} {{ ui.badge("Off-market", "blue", extra="ml-1 whitespace-nowrap") }}{% endif %}{% for flag in property_flags or [] %}{% if property[flag.name] %} {{ ui.badge(flag.badge, "blue", extra="ml-1 whitespace-nowrap") }}{% endif %}{% endfor %}</span>
                             {% if readonly_address_visible %}
                             <span class="text-xs text-gray-500">{{ (property.address | street) or '-' }}</span>
                             {% endif %}

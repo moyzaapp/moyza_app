@@ -10,8 +10,8 @@ from app.core.address import street_only
 from app.core.config import settings
 from app.core.constants import (AlertOrigin, BusinessType, CashPreference, CoBuyerPreference, ContractType,
                                 ElevatorPreference, FinancingStatus, GaragePreference, HomePurpose,
-                                LoansPreference, PaymentsCount, PhoneCountryCodes, TerracePreference,
-                                VisitStatus, age_choices)
+                                LoansPreference, PaymentsCount, PhoneCountryCodes, PropertyTypeGroup,
+                                TerracePreference, VisitStatus, age_choices)
 from app.core.phone import phone_display, split_phone, tel_href, whatsapp_url
 from app.services.property_link import property_public_url
 
@@ -150,6 +150,9 @@ templates.env.globals["ElevatorPreference"] = ElevatorPreference
 templates.env.globals["GaragePreference"] = GaragePreference
 # Select "Terraza" del perfil (PLAN_PERFIL_DORMITORIOS_TERRAZA.md)
 templates.env.globals["TerracePreference"] = TerracePreference
+# Tipos sin dormitorios (terrenos, suelos, parcelas y locales) del formulario del
+# perfil y sus ayudas (PLAN_PERFIL_TERRENOS_LOCALES.md)
+templates.env.globals["PropertyTypeGroup"] = PropertyTypeGroup
 # Selects de la situación económica del comprador (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §B)
 templates.env.globals["ContractType"] = ContractType
 templates.env.globals["FinancingStatus"] = FinancingStatus

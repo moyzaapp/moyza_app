@@ -790,15 +790,22 @@ class DashboardService:
         captaciones y bajadas, con la misma regla que los KPI.
 
         Los indicadores de `MANUAL_INDICATORS` (interruptor, leído en cada
-        llamada) salen de `closings` por `kind` y `closed_on`, en **una sola
-        consulta** para los tres: empresa del registro dentro de las del
-        servicio (la activa en el admin; todas las del agente en la vista
+        llamada) salen de `closings` por `kind`, `closed_on` y `created_at`, en
+        **una sola consulta** para los tres: empresa del registro dentro de las
+        del servicio (la activa en el admin; todas las del agente en la vista
         unificada, que suma empresas) y días de Madrid del viernes de la
-        primera semana al jueves de la última (`business_week.day_bounds`). Cada
-        fecha cae en la semana de `week_start_for_date`: un viernes, en la
-        que empieza ese viernes (§A). Un indicador fuera del interruptor vuelve
-        a su cálculo automático con la consulta del contador
-        (`_scoped_indicator_query`, una por empresa del servicio).
+        primera semana al viernes siguiente al jueves de la última
+        (`business_week.day_bounds` más un día). Cada registro cae en la semana
+        de su *momento* (`business_week.record_week_start`,
+        PLAN_CAPTACIONES_HORA_REGISTRO.md, D1 y D4, la misma regla que los KPI
+        y los snapshots): si se registró el mismo día de su fecha decide la
+        hora de registro (un viernes antes de las 14:00 es de la semana que
+        acaba ese viernes); si no, la de `week_start_for_date` (§A). Las
+        semanas fuera de `week_starts` se descartan: el viernes de inicio
+        registrado esa mañana es de la semana anterior y el viernes final
+        registrado por la tarde, de la siguiente. Un indicador fuera del
+        interruptor vuelve a su cálculo automático con la consulta del
+        contador (`_scoped_indicator_query`, una por empresa del servicio).
         """
         from app.services.performance_report_service import MANUAL_INDICATORS
 
@@ -807,13 +814,16 @@ class DashboardService:
         if not agent_ids or not week_starts:
             return result
 
+        def add_week(indicator, agent_id, week):
+            bucket = result[indicator]
+            bucket[(agent_id, week)] = bucket.get((agent_id, week), 0) + 1
+
         def add(indicator, agent_id, when):
             if isinstance(when, datetime):
                 week = business_week.week_start_containing(when)
             else:
                 week = business_week.week_start_for_date(when)
-            bucket = result[indicator]
-            bucket[(agent_id, week)] = bucket.get((agent_id, week), 0) + 1
+            add_week(indicator, agent_id, week)
 
         by_kind = {
             MANUAL_INDICATORS[indicator]: indicator
@@ -822,8 +832,11 @@ class DashboardService:
         if by_kind:
             first_day = business_week.day_bounds(*business_week.week_bounds(week_starts[0]))[0]
             last_day = business_week.day_bounds(*business_week.week_bounds(week_starts[-1]))[1]
+            # Un día más: el viernes final registrado esa mañana es de la última semana
+            last_day += timedelta(days=1)
+            shown_weeks = set(week_starts)
             rows = (
-                self.db.query(Closing.agent_id, Closing.kind, Closing.closed_on)
+                self.db.query(Closing.agent_id, Closing.kind, Closing.closed_on, Closing.created_at)
                 .filter(
                     Closing.kind.in_(list(by_kind)),
                     Closing.agent_id.in_(agent_ids),
@@ -832,8 +845,10 @@ class DashboardService:
                     Closing.closed_on <= last_day,
                 )
             )
-            for agent_id, kind, closed_on in rows:
-                add(by_kind[kind], agent_id, closed_on)
+            for agent_id, kind, closed_on, created_at in rows:
+                week = business_week.record_week_start(closed_on, created_at)
+                if week in shown_weeks:
+                    add_week(by_kind[kind], agent_id, week)
 
         start, end = self._trend_range(week_starts)
         for indicator in TREND_RESULT_INDICATORS:

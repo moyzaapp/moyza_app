@@ -9,6 +9,8 @@ condición por condición. Aquí:
   todas las propiedades de la base (las de prueba y las que ya hubiera),
   `prop in matching_properties(criteria)` <=> `criteria_matches_property(criteria, prop)`.
   Si alguien cambia `_matching_filters` sin cambiar la réplica, falla aquí.
+  Incluye la superficie de PLAN_PERFIL_TERRENOS_LOCALES.md (D4): construidos,
+  solo útiles y sin superficie, frente a perfiles con mín., máx. y ambos.
 
     docker exec moyza_backend python -m pytest tests/test_criteria_matches_property.py -q
 """
@@ -24,7 +26,8 @@ from app.services.buyer_matching import matching_properties
 def _prop(**overrides):
     data = dict(status="Activa", agent_id=1, pais=None, cod_postal="23001", city="Jaén", zona="Centro",
                 property_type="Piso", business_type="Venta", price=120000, num_dormitorios=3,
-                num_banos_aseos=2, num_ascensores=1, num_garaje_aparcam=0, num_terrazas=0)
+                num_banos_aseos=2, num_ascensores=1, num_garaje_aparcam=0, num_terrazas=0,
+                m2_construidos=None, m2_utiles=None)
     data.update(overrides)
     return SimpleNamespace(**data)
 
@@ -156,6 +159,27 @@ def test_terraza(terrace, terraces, expected):
     assert _match(_criteria(terrace=terrace), num_terrazas=terraces) is expected
 
 
+@pytest.mark.parametrize("low, high, built, useful, expected", [
+    # Construidos manda; si faltan, útiles; sin ninguno no cumple (D4)
+    (500, None, 600, 100, True), (500, None, 400, 900, False), (500, None, None, 500, True),
+    (500, None, None, 499, False), (500, None, None, None, False),
+    (None, 1000, 1000, None, True), (None, 1000, 1001, None, False), (None, 1000, None, None, False),
+    (500, 1000, 750, None, True), (500, 1000, None, 1200, False),
+])
+def test_superficie_de_terrenos_y_locales(low, high, built, useful, expected):
+    """PLAN_PERFIL_TERRENOS_LOCALES.md, D4: superficie = construidos o, si faltan, útiles."""
+    criteria = _criteria(property_types=["Local"], min_m2=low, max_m2=high)
+    assert _match(criteria, property_type="Local", m2_construidos=built, m2_utiles=useful) is expected
+
+
+def test_m2_sin_tipos_del_grupo_no_filtran():
+    """D3: m² antiguos en un perfil de Piso (o sin tipo) no filtran."""
+    assert _match(_criteria(property_types=["Piso"], min_m2=500), m2_construidos=50)
+    assert _match(_criteria(min_m2=500, max_m2=600), m2_construidos=None)
+    # En mezcla (Piso + Local) sí filtran, también a los pisos
+    assert not _match(_criteria(property_types=["Piso", "Local"], min_m2=500), m2_construidos=50)
+
+
 # ---------------------------------------------------------------------------
 # Test cruzado contra `matching_properties` (SQL)
 # ---------------------------------------------------------------------------
@@ -194,6 +218,12 @@ _CROSS_PROPERTIES = [
     dict(status="Activa", no_agent=True),
     dict(num_dormitorios=0, property_type="Estudio", price=90000, num_ascensores=2, num_garaje_aparcam=1),
     dict(num_terrazas=1, num_dormitorios=2),
+    # Superficie (PLAN_PERFIL_TERRENOS_LOCALES.md, D4): construidos, solo útiles y sin superficie
+    dict(property_type="Local", num_dormitorios=None, price=200000, m2_construidos=600, m2_utiles=100),
+    dict(property_type="Local", num_dormitorios=None, price=90000, m2_construidos=None, m2_utiles=450),
+    dict(property_type="Local", num_dormitorios=None, price=150000, m2_construidos=None, m2_utiles=None),
+    dict(property_type="Terreno", num_dormitorios=None, price=60000, m2_construidos=1000, m2_utiles=None),
+    dict(property_type="Piso", m2_construidos=80, m2_utiles=70),
 ]
 
 _CROSS_CRITERIA = [
@@ -215,6 +245,11 @@ _CROSS_CRITERIA = [
     dict(min_bedrooms=1, max_bedrooms=3, min_bathrooms=2, elevator=False),
     dict(terrace=True),
     dict(terrace=True, garage=True, min_bedrooms=3),
+    dict(property_types=["Local"], min_m2=500),
+    dict(property_types=["Local"], max_m2=500),
+    dict(property_types=["Local", "Terreno"], min_m2=400, max_m2=1000, min_price=50000),
+    dict(property_types=["Piso", "Local"], min_m2=75),
+    dict(property_types=["Piso"], min_m2=500),           # m² sin tipo del grupo: no filtran
 ]
 
 
