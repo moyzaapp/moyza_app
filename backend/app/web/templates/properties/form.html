@@ -1,9 +1,23 @@
+{% import "components/ui_macros.html" as ui %}
+{#
+  Modal «Nueva propiedad» / «Actualizar propiedad» del listado (solo admin; se incluye desde
+  properties/home.html). PLAN_PROPIEDADES_FORMULARIO_EDITAR.md D2:
+    - «Gestión en la app» arriba y abierta: las características extra (garaje, venta por
+      cuotas). El ETL no escribe nada de esto.
+    - «Datos del CRM» debajo, con el aviso del ETL y cada bloque en un <details>: cerrados al
+      editar, abiertos en el alta (hay que rellenarlos). El estado comercial va en «Información
+      básica» porque el ETL también lo fija. Un campo obligatorio no válido dentro de un bloque
+      cerrado lo abre antes de que el navegador lo señale (JS al final).
+    - «Informes automáticos» al final, en un <details> cerrado.
+  Los name/id de los campos no cambian: `editProperty` y `extract_fields` los leen igual.
+#}
 <div
     id="propertyModal"
     class="fixed inset-0 bg-black/50 hidden items-center justify-center z-50 p-4"
 >
 
-    <div class="bg-white rounded-2xl w-full max-w-3xl max-h-[90vh] overflow-y-auto p-4 sm:p-6 lg:p-8 border border-gray-200 shadow-2xl">
+    <div class="bg-white rounded-2xl w-full max-w-3xl max-h-[90vh] overflow-y-auto p-4 sm:p-6 lg:p-8 border border-gray-200 shadow-2xl"
+         role="dialog" aria-modal="true" aria-labelledby="modalTitle">
 
         <div class="flex items-center justify-between mb-6">
 
@@ -15,10 +29,12 @@
             </h2>
 
             <button
+                type="button"
                 onclick="closeModal()"
-                class="text-gray-400 hover:text-gray-600 transition-colors text-2xl w-8 h-8 flex items-center justify-center rounded-lg hover:bg-gray-100"
+                aria-label="Cerrar"
+                class="text-gray-400 hover:text-gray-600 transition-colors w-8 h-8 flex items-center justify-center rounded-lg hover:bg-gray-100"
             >
-                ✕
+                <svg class="w-5 h-5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12"/></svg>
             </button>
 
         </div>
@@ -30,621 +46,689 @@
                 id="property_id"
             >
 
-            <!-- Información Básica -->
-            <div class="mb-6">
-                <h3 class="text-lg font-semibold text-gray-700 mb-4 flex items-center gap-2">
-                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"></path>
+            <!-- Gestión en la app (PLAN_PROPIEDADES_FORMULARIO_EDITAR.md D2): datos que el ETL no toca -->
+            <section class="mb-8" aria-labelledby="appSectionTitle">
+                <h3 id="appSectionTitle" class="text-lg font-semibold text-gray-700 mb-4 flex items-center gap-2">
+                    <svg class="w-5 h-5" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"></path>
                     </svg>
-                    Información Básica
+                    Gestión en la app
                 </h3>
 
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div class="space-y-6">
 
+                    <!-- Marcas manuales (D3): mismas columnas que el bloque «Marcas» del detalle -->
                     <div>
-                        <label class="block mb-2 text-sm font-medium text-gray-700">
-                            Título <span class="text-red-500">*</span>
-                        </label>
-                        <input
-                            type="text"
-                            name="title"
-                            placeholder="Ej: Casa en zona norte"
-                            class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
-                            id="title"
-                            required
-                        >
-                    </div>
-
-                    <div>
-                        <label class="block mb-2 text-sm font-medium text-gray-700">
-                            Valor <span class="text-red-500">*</span>
-                        </label>
-
-                        <div class="flex gap-2">
-                            <input
-                                type="number"
-                                name="price"
-                                step="0.01"
-                                min="0"
-                                placeholder="Ej: 150000"
-                                class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
-                                id="price"
-                                required
-                            >
-
-                            <select
-                                name="moneda"
-                                id="moneda"
-                                class="w-28 border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
-                            >
-                                <option value="EUR">EUR</option>
-                                <option value="USD">USD</option>
-                                <option value="GBP">GBP</option>
-                            </select>
-                        </div>
-                    </div>
-
-                    <div>
-                        <label class="block mb-2 text-sm font-medium text-gray-700">
-                            Tipo de inmueble
-                        </label>
-                        <input
-                            type="text"
-                            name="property_type"
-                            placeholder="Ej: Piso, Chalet, Local"
-                            class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
-                            id="property_type"
-                            list="propertyTypeOptions"
-                        >
-                        <datalist id="propertyTypeOptions">
-                            <option value="Piso"></option>
-                            <option value="Casa"></option>
-                            <option value="Chalet"></option>
-                            <option value="Ático"></option>
-                            <option value="Dúplex"></option>
-                            <option value="Local"></option>
-                            <option value="Nave"></option>
-                            <option value="Oficina"></option>
-                            <option value="Garaje"></option>
-                            <option value="Terreno"></option>
-                        </datalist>
-                    </div>
-
-                    <div>
-                        <label class="block mb-2 text-sm font-medium text-gray-700">
-                            Operación
-                        </label>
-                        <select
-                            name="business_type"
-                            id="business_type"
-                            class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
-                        >
-                            <option value="Venta">Venta</option>
-                            <option value="Alquiler">Alquiler</option>
-                            <option value="Alquiler con opción a compra">Alquiler con opción a compra</option>
-                            <option value="Traspaso">Traspaso</option>
-                        </select>
-                    </div>
-
-                    <div>
-                        <label class="block mb-2 text-sm font-medium text-gray-700">
-                            Cliente <span class="text-red-500">*</span>
-                        </label>
-                        <select
-                            name="client_id"
-                            class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
-                            id="client_id"
-                            required
-                        >
-                            <option value="">Seleccionar cliente</option>
-                            {# Vista unificada con varias empresas: `data-companies` para que al
-                               editar solo se elijan los de la empresa de la propiedad (fase D) #}
-                            {% for client in clients %}
-                            <option value="{{ client.id }}"{% if show_company_badges %} data-companies="{{ client.companies | map(attribute='id') | join(' ') }}"{% endif %}>{{ client.name }}</option>
-                            {% endfor %}
-                        </select>
-                    </div>
-
-                    <div>
-                        <label class="block mb-2 text-sm font-medium text-gray-700">
-                            Agente <span class="text-red-500">*</span>
-                        </label>
-                        <select
-                            name="agent_id"
-                            class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
-                            id="agent_id"
-                            required
-                        >
-                            <option value="">Seleccionar agente</option>
-                            {% for agent in agents %}
-                            {# Dado de baja: solo aparece al editar una propiedad suya (PLAN_BAJA_USUARIOS.md §4.3) #}
-                            <option value="{{ agent.id }}"{% if agent.is_active is false %} data-baja hidden disabled{% endif %}{% if show_company_badges %} data-companies="{{ agent.companies | map(attribute='id') | join(' ') }}"{% endif %}>{{ agent.name }}{% if agent.is_active is false %} (baja){% endif %}</option>
-                            {% endfor %}
-                        </select>
-                    </div>
-                </div>
-
-                <div class="mt-4">
-                    <label class="block mb-2 text-sm font-medium text-gray-700">
-                        Observaciones
-                    </label>
-                    <textarea
-                        name="description"
-                        placeholder="Descripción detallada de la propiedad..."
-                        class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
-                        id="description"
-                        rows="3"
-                    ></textarea>
-                </div>
-            </div>
-
-            <!-- Identificación -->
-            <div class="mb-6">
-                <h3 class="text-lg font-semibold text-gray-700 mb-4 flex items-center gap-2">
-                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 7h.01M7 3h5a1.99 1.99 0 011.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.99 1.99 0 013 12V7a4 4 0 014-4z"></path>
-                    </svg>
-                    Identificación
-                </h3>
-
-                <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-
-                    <div>
-                        <label class="block mb-2 text-sm font-medium text-gray-700">
-                            Referencia
-                        </label>
-                        <input
-                            type="text"
-                            name="referencia"
-                            placeholder="Ej: MOY-00123"
-                            class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
-                            id="referencia"
-                        >
-                    </div>
-
-                    <div>
-                        <label class="block mb-2 text-sm font-medium text-gray-700">
-                            Código
-                        </label>
-                        <input
-                            type="text"
-                            name="codigo"
-                            class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
-                            id="codigo"
-                        >
-                    </div>
-
-                    <div>
-                        <label class="block mb-2 text-sm font-medium text-gray-700">
-                            Ref. catastral
-                        </label>
-                        <input
-                            type="text"
-                            name="ref_catastral"
-                            class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
-                            id="ref_catastral"
-                        >
-                    </div>
-
-                    <!-- Enlace a la ficha en la web (PLAN_ENVIO_PROPIEDAD_COMPRADOR.md §4.2) -->
-                    <div class="md:col-span-3">
-                        <label for="public_url" class="block mb-2 text-sm font-medium text-gray-700">
-                            Enlace en la web <span class="text-gray-400 font-normal">(opcional)</span>
-                        </label>
-                        <input
-                            type="url"
-                            name="public_url"
-                            id="public_url"
-                            maxlength="500"
-                            inputmode="url"
-                            autocomplete="off"
-                            placeholder="https://"
-                            aria-describedby="public_url_help"
-                            class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
-                        >
-                        <p id="public_url_help" class="text-xs text-gray-500 mt-1">
-                            Enlace a la ficha del inmueble en la web de la empresa. Sin enlace, no se ofrece enviar la propiedad al comprador.
-                        </p>
-                    </div>
-
-                </div>
-            </div>
-
-            <!-- Ubicación -->
-            <div class="mb-6">
-                <h3 class="text-lg font-semibold text-gray-700 mb-4 flex items-center gap-2">
-                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a2 2 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"></path>
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"></path>
-                    </svg>
-                    Ubicación
-                </h3>
-
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-
-                    <div>
-                        <label class="block mb-2 text-sm font-medium text-gray-700">
-                            Dirección <span class="text-red-500">*</span>
-                        </label>
-                        <input
-                            type="text"
-                            name="address"
-                            placeholder="Ej: Calle Mayor 12, 3º B"
-                            class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
-                            id="address"
-                            required
-                        >
-                    </div>
-
-                    <div>
-                        <label class="block mb-2 text-sm font-medium text-gray-700">
-                            Población <span class="text-red-500">*</span>
-                        </label>
-                        <input
-                            type="text"
-                            name="city"
-                            placeholder="Ej: Madrid"
-                            class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
-                            id="city"
-                            required
-                        >
-                    </div>
-
-                    <div>
-                        <label class="block mb-2 text-sm font-medium text-gray-700">
-                            Zona
-                        </label>
-                        <input
-                            type="text"
-                            name="zona"
-                            placeholder="Ej: Centro"
-                            class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
-                            id="zona"
-                        >
-                    </div>
-
-                    <div class="grid grid-cols-2 gap-4">
-
-                        <div>
-                            <label for="cod_postal" class="block mb-2 text-sm font-medium text-gray-700">
-                                Cód. postal
+                        <h4 class="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-3">Características extra</h4>
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <label class="flex items-start gap-3 p-4 border border-gray-200 rounded-xl hover:bg-gray-50 transition-colors cursor-pointer">
+                                <input
+                                    type="checkbox"
+                                    name="garage_optional"
+                                    id="garage_optional"
+                                    value="true"
+                                    aria-describedby="garage_optional_help"
+                                    class="mt-1 w-5 h-5 text-blue-600 rounded focus:ring-2 focus:ring-blue-200"
+                                >
+                                <div class="flex-1">
+                                    <span class="font-medium text-gray-800">Garaje</span>
+                                    <p id="garage_optional_help" class="text-sm text-gray-500 mt-1">El CRM no tiene este dato; el ETL no lo toca</p>
+                                </div>
                             </label>
-                            <input
-                                type="text"
-                                name="cod_postal"
-                                maxlength="5"
-                                inputmode="numeric"
-                                placeholder="28001"
-                                class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
-                                id="cod_postal"
-                                aria-describedby="cod_postal_provincia"
-                            >
-                            {# Solo informativa: la provincia no se guarda, se deduce del CP (PLAN_PERFIL_UBICACION.md) #}
-                            <p id="cod_postal_provincia" class="text-xs text-gray-500 mt-1" aria-live="polite">
-                                Provincia (según CP): <span id="cod_postal_provincia_value" class="font-medium text-gray-700">—</span>
-                            </p>
-                        </div>
-
-                        <div>
-                            <label class="block mb-2 text-sm font-medium text-gray-700">
-                                País
+                            <label class="flex items-start gap-3 p-4 border border-gray-200 rounded-xl hover:bg-gray-50 transition-colors cursor-pointer">
+                                <input
+                                    type="checkbox"
+                                    name="installment_sale"
+                                    id="installment_sale"
+                                    value="true"
+                                    aria-describedby="installment_sale_help"
+                                    class="mt-1 w-5 h-5 text-blue-600 rounded focus:ring-2 focus:ring-blue-200"
+                                >
+                                <div class="flex-1">
+                                    <span class="font-medium text-gray-800">Venta por cuotas</span>
+                                    <p id="installment_sale_help" class="text-sm text-gray-500 mt-1">El CRM no tiene este dato; el ETL no lo toca</p>
+                                </div>
                             </label>
-                            <input
-                                type="text"
-                                name="pais"
-                                placeholder="España"
-                                class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
-                                id="pais"
-                            >
                         </div>
-
                     </div>
 
                 </div>
-            </div>
+            </section>
 
-            <!-- Características -->
-            <div class="mb-6">
-                <h3 class="text-lg font-semibold text-gray-700 mb-4 flex items-center gap-2">
-                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"></path>
+            <!-- Datos del CRM (D2): el ETL los reescribe en cada pasada -->
+            <section class="mb-6" aria-labelledby="crmSectionTitle">
+                <h3 id="crmSectionTitle" class="text-lg font-semibold text-gray-700 mb-4 flex items-center gap-2">
+                    <svg class="w-5 h-5" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4"></path>
                     </svg>
-                    Características
+                    Datos del CRM
                 </h3>
 
-                <div class="grid grid-cols-2 md:grid-cols-3 gap-4">
-
-                    <div>
-                        <label class="block mb-2 text-sm font-medium text-gray-700">
-                            M2 útiles
-                        </label>
-                        <input
-                            type="number"
-                            name="m2_utiles"
-                            step="0.01"
-                            min="0"
-                            class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
-                            id="m2_utiles"
-                        >
-                    </div>
-
-                    <div>
-                        <label class="block mb-2 text-sm font-medium text-gray-700">
-                            M2 construidos
-                        </label>
-                        <input
-                            type="number"
-                            name="m2_construidos"
-                            step="0.01"
-                            min="0"
-                            class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
-                            id="m2_construidos"
-                        >
-                    </div>
-
-                    <div>
-                        <label class="block mb-2 text-sm font-medium text-gray-700">
-                            Planta
-                        </label>
-                        <input
-                            type="text"
-                            name="planta"
-                            placeholder="Ej: 3º"
-                            class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
-                            id="planta"
-                        >
-                    </div>
-
-                    <div>
-                        <label class="block mb-2 text-sm font-medium text-gray-700">
-                            Dormitorios
-                        </label>
-                        <input
-                            type="number"
-                            name="num_dormitorios"
-                            min="0"
-                            class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
-                            id="num_dormitorios"
-                        >
-                    </div>
-
-                    <div>
-                        <label class="block mb-2 text-sm font-medium text-gray-700">
-                            Baños y aseos
-                        </label>
-                        <input
-                            type="number"
-                            name="num_banos_aseos"
-                            min="0"
-                            class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
-                            id="num_banos_aseos"
-                        >
-                    </div>
-
-                    <div>
-                        <label class="block mb-2 text-sm font-medium text-gray-700">
-                            Salones
-                        </label>
-                        <input
-                            type="number"
-                            name="num_salones"
-                            min="0"
-                            class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
-                            id="num_salones"
-                        >
-                    </div>
-
-                    <div>
-                        <label class="block mb-2 text-sm font-medium text-gray-700">
-                            Terrazas
-                        </label>
-                        <input
-                            type="number"
-                            name="num_terrazas"
-                            min="0"
-                            class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
-                            id="num_terrazas"
-                        >
-                    </div>
-
-                    <div>
-                        <label class="block mb-2 text-sm font-medium text-gray-700">
-                            Armarios
-                        </label>
-                        <input
-                            type="number"
-                            name="num_armarios"
-                            min="0"
-                            class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
-                            id="num_armarios"
-                        >
-                    </div>
-
-                    <div>
-                        <label class="block mb-2 text-sm font-medium text-gray-700">
-                            Garaje / Aparcam.
-                        </label>
-                        <input
-                            type="number"
-                            name="num_garaje_aparcam"
-                            min="0"
-                            class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
-                            id="num_garaje_aparcam"
-                        >
-                    </div>
-
-                    <div>
-                        <label class="block mb-2 text-sm font-medium text-gray-700">
-                            Ascensores
-                        </label>
-                        <input
-                            type="number"
-                            name="num_ascensores"
-                            min="0"
-                            class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
-                            id="num_ascensores"
-                        >
-                    </div>
-
-                    <div>
-                        <label class="block mb-2 text-sm font-medium text-gray-700">
-                            Despachos
-                        </label>
-                        <input
-                            type="number"
-                            name="num_despachos"
-                            min="0"
-                            class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
-                            id="num_despachos"
-                        >
-                    </div>
-
-                    <div>
-                        <label class="block mb-2 text-sm font-medium text-gray-700">
-                            Locales
-                        </label>
-                        <input
-                            type="number"
-                            name="num_locales"
-                            min="0"
-                            class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
-                            id="num_locales"
-                        >
-                    </div>
-
+                {# Al editar, el aviso del ETL; en el alta, el de la referencia (openModal / editProperty) #}
+                <div id="crmNoticeEdit" class="mb-4">
+                    {{ ui.banner("Estos datos vienen del CRM: si los cambias aquí, la siguiente pasada del ETL los vuelve a dejar como en el CRM.", "amber") }}
+                </div>
+                <div id="crmNoticeCreate" class="mb-4 hidden">
+                    {{ ui.banner("Al dar de alta, el ETL completará estos datos desde el CRM si la referencia cruza.", "blue") }}
                 </div>
 
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
+                <div class="space-y-3">
+                    <details class="group rounded-xl border border-gray-200" data-crm-block="basic">
+                        <summary class="flex items-center justify-between gap-3 min-h-[2.75rem] px-3 sm:px-4 py-2 cursor-pointer select-none rounded-xl text-sm font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 [&::-webkit-details-marker]:hidden list-none">
+                            <span>
+                                Información básica
+                                <span class="font-normal text-gray-500">· estado, título, valor, tipo, operación y observaciones</span>
+                            </span>
+                            <svg class="w-5 h-5 shrink-0 text-gray-500 transition-transform group-open:rotate-180" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="m19.5 8.25-7.5 7.5-7.5-7.5"/></svg>
+                        </summary>
+                        <div class="px-3 sm:px-4 pb-3 sm:pb-4 pt-1">
+                            <!-- Estado comercial (solo al editar): el ETL también lo fija (alta, reactivación y baja) -->
+                            <div id="statusContainer" class="hidden mb-4">
+                                <label for="status" class="block mb-2 text-sm font-medium text-gray-700">
+                                    Estado comercial
+                                </label>
+                                <select
+                                    id="status"
+                                    name="status"
+                                    class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
+                                >
+                                    <option value="Activa">Activa</option>
+                                    <option value="Reservada">Reservada</option>
+                                    <option value="Pausada">Pausada</option>
+                                    <option value="Vendida">Vendida</option>
+                                    <option value="Retirada">Retirada</option>
+                                    <option value="Archivada">Archivada</option>
+                                </select>
+                            </div>
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
 
-                    <div>
-                        <label class="block mb-2 text-sm font-medium text-gray-700">
-                            Estado del inmueble
-                        </label>
-                        <input
-                            type="text"
-                            name="estado_inmueble"
-                            placeholder="Ej: Nuevo, A reformar"
-                            class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
-                            id="estado_inmueble"
-                            list="estadoInmuebleOptions"
-                        >
-                        <datalist id="estadoInmuebleOptions">
-                            <option value="Nuevo"></option>
-                            <option value="Buen estado"></option>
-                            <option value="A reformar"></option>
-                            <option value="Reformado"></option>
-                            <option value="En construcción"></option>
-                            <option value="No disponible"></option>
-                        </datalist>
-                    </div>
+                                <div>
+                                    <label for="title" class="block mb-2 text-sm font-medium text-gray-700">
+                                        Título <span class="text-red-500">*</span>
+                                    </label>
+                                    <input
+                                        type="text"
+                                        name="title"
+                                        placeholder="Ej: Casa en zona norte"
+                                        class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
+                                        id="title"
+                                        required
+                                    >
+                                </div>
 
-                    <div>
-                        <label class="block mb-2 text-sm font-medium text-gray-700">
-                            Situación
-                        </label>
-                        <input
-                            type="text"
-                            name="situacion"
-                            placeholder="Ej: Libre, Alquilado, Ocupado"
-                            class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
-                            id="situacion"
-                            list="situacionOptions"
-                        >
-                        <datalist id="situacionOptions">
-                            <option value="Libre"></option>
-                            <option value="Alquilado"></option>
-                            <option value="Ocupado"></option>
-                        </datalist>
-                    </div>
+                                <div>
+                                    <label for="price" class="block mb-2 text-sm font-medium text-gray-700">
+                                        Valor <span class="text-red-500">*</span>
+                                    </label>
 
+                                    <div class="flex gap-2">
+                                        <input
+                                            type="number"
+                                            name="price"
+                                            step="0.01"
+                                            min="0"
+                                            placeholder="Ej: 150000"
+                                            class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
+                                            id="price"
+                                            required
+                                        >
+
+                                        <select
+                                            name="moneda"
+                                            id="moneda"
+                                            class="w-28 border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
+                                        >
+                                            <option value="EUR">EUR</option>
+                                            <option value="USD">USD</option>
+                                            <option value="GBP">GBP</option>
+                                        </select>
+                                    </div>
+                                </div>
+
+                                <div>
+                                    <label for="property_type" class="block mb-2 text-sm font-medium text-gray-700">
+                                        Tipo de inmueble
+                                    </label>
+                                    <input
+                                        type="text"
+                                        name="property_type"
+                                        placeholder="Ej: Piso, Chalet, Local"
+                                        class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
+                                        id="property_type"
+                                        list="propertyTypeOptions"
+                                    >
+                                    <datalist id="propertyTypeOptions">
+                                        <option value="Piso"></option>
+                                        <option value="Casa"></option>
+                                        <option value="Chalet"></option>
+                                        <option value="Ático"></option>
+                                        <option value="Dúplex"></option>
+                                        <option value="Local"></option>
+                                        <option value="Nave"></option>
+                                        <option value="Oficina"></option>
+                                        <option value="Garaje"></option>
+                                        <option value="Terreno"></option>
+                                    </datalist>
+                                </div>
+
+                                <div>
+                                    <label for="business_type" class="block mb-2 text-sm font-medium text-gray-700">
+                                        Operación
+                                    </label>
+                                    <select
+                                        name="business_type"
+                                        id="business_type"
+                                        class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
+                                    >
+                                        <option value="Venta">Venta</option>
+                                        <option value="Alquiler">Alquiler</option>
+                                        <option value="Alquiler con opción a compra">Alquiler con opción a compra</option>
+                                        <option value="Traspaso">Traspaso</option>
+                                    </select>
+                                </div>
+
+                            </div>
+
+                            <div class="mt-4">
+                                <label for="description" class="block mb-2 text-sm font-medium text-gray-700">
+                                    Observaciones
+                                </label>
+                                <textarea
+                                    name="description"
+                                    placeholder="Descripción detallada de la propiedad..."
+                                    class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
+                                    id="description"
+                                    rows="3"
+                                ></textarea>
+                            </div>
+                        </div>
+                    </details>
+                    <details class="group rounded-xl border border-gray-200" data-crm-block="identification">
+                        <summary class="flex items-center justify-between gap-3 min-h-[2.75rem] px-3 sm:px-4 py-2 cursor-pointer select-none rounded-xl text-sm font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 [&::-webkit-details-marker]:hidden list-none">
+                            <span>
+                                Identificación
+                                <span class="font-normal text-gray-500">· referencia, código, ref. catastral y enlace</span>
+                            </span>
+                            <svg class="w-5 h-5 shrink-0 text-gray-500 transition-transform group-open:rotate-180" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="m19.5 8.25-7.5 7.5-7.5-7.5"/></svg>
+                        </summary>
+                        <div class="px-3 sm:px-4 pb-3 sm:pb-4 pt-1">
+                            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+
+                                <div>
+                                    <label for="referencia" class="block mb-2 text-sm font-medium text-gray-700">
+                                        Referencia
+                                    </label>
+                                    <input
+                                        type="text"
+                                        name="referencia"
+                                        placeholder="Ej: MOY-00123"
+                                        class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
+                                        id="referencia"
+                                    >
+                                </div>
+
+                                <div>
+                                    <label for="codigo" class="block mb-2 text-sm font-medium text-gray-700">
+                                        Código
+                                    </label>
+                                    <input
+                                        type="text"
+                                        name="codigo"
+                                        class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
+                                        id="codigo"
+                                    >
+                                </div>
+
+                                <div>
+                                    <label for="ref_catastral" class="block mb-2 text-sm font-medium text-gray-700">
+                                        Ref. catastral
+                                    </label>
+                                    <input
+                                        type="text"
+                                        name="ref_catastral"
+                                        class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
+                                        id="ref_catastral"
+                                    >
+                                </div>
+
+                                <!-- Enlace a la ficha en la web (PLAN_ENVIO_PROPIEDAD_COMPRADOR.md §4.2) -->
+                                <div class="md:col-span-3">
+                                    <label for="public_url" class="block mb-2 text-sm font-medium text-gray-700">
+                                        Enlace en la web <span class="text-gray-400 font-normal">(opcional)</span>
+                                    </label>
+                                    <input
+                                        type="url"
+                                        name="public_url"
+                                        id="public_url"
+                                        maxlength="500"
+                                        inputmode="url"
+                                        autocomplete="off"
+                                        placeholder="https://"
+                                        aria-describedby="public_url_help"
+                                        class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
+                                    >
+                                    <p id="public_url_help" class="text-xs text-gray-500 mt-1">
+                                        Enlace a la ficha del inmueble en la web de la empresa. Sin enlace, no se ofrece enviar la propiedad al comprador.
+                                    </p>
+                                </div>
+
+                            </div>
+                        </div>
+                    </details>
+                    <details class="group rounded-xl border border-gray-200" data-crm-block="location">
+                        <summary class="flex items-center justify-between gap-3 min-h-[2.75rem] px-3 sm:px-4 py-2 cursor-pointer select-none rounded-xl text-sm font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 [&::-webkit-details-marker]:hidden list-none">
+                            <span>
+                                Ubicación
+                                <span class="font-normal text-gray-500">· dirección, población, zona y CP</span>
+                            </span>
+                            <svg class="w-5 h-5 shrink-0 text-gray-500 transition-transform group-open:rotate-180" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="m19.5 8.25-7.5 7.5-7.5-7.5"/></svg>
+                        </summary>
+                        <div class="px-3 sm:px-4 pb-3 sm:pb-4 pt-1">
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+
+                                <div>
+                                    <label for="address" class="block mb-2 text-sm font-medium text-gray-700">
+                                        Dirección <span class="text-red-500">*</span>
+                                    </label>
+                                    <input
+                                        type="text"
+                                        name="address"
+                                        placeholder="Ej: Calle Mayor 12, 3º B"
+                                        class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
+                                        id="address"
+                                        required
+                                    >
+                                </div>
+
+                                <div>
+                                    <label for="city" class="block mb-2 text-sm font-medium text-gray-700">
+                                        Población <span class="text-red-500">*</span>
+                                    </label>
+                                    <input
+                                        type="text"
+                                        name="city"
+                                        placeholder="Ej: Madrid"
+                                        class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
+                                        id="city"
+                                        required
+                                    >
+                                </div>
+
+                                <div>
+                                    <label for="zona" class="block mb-2 text-sm font-medium text-gray-700">
+                                        Zona
+                                    </label>
+                                    <input
+                                        type="text"
+                                        name="zona"
+                                        placeholder="Ej: Centro"
+                                        class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
+                                        id="zona"
+                                    >
+                                </div>
+
+                                <div class="grid grid-cols-2 gap-4">
+
+                                    <div>
+                                        <label for="cod_postal" class="block mb-2 text-sm font-medium text-gray-700">
+                                            Cód. postal
+                                        </label>
+                                        <input
+                                            type="text"
+                                            name="cod_postal"
+                                            maxlength="5"
+                                            inputmode="numeric"
+                                            placeholder="28001"
+                                            class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
+                                            id="cod_postal"
+                                            aria-describedby="cod_postal_provincia"
+                                        >
+                                        {# Solo informativa: la provincia no se guarda, se deduce del CP (PLAN_PERFIL_UBICACION.md) #}
+                                        <p id="cod_postal_provincia" class="text-xs text-gray-500 mt-1" aria-live="polite">
+                                            Provincia (según CP): <span id="cod_postal_provincia_value" class="font-medium text-gray-700">—</span>
+                                        </p>
+                                    </div>
+
+                                    <div>
+                                        <label for="pais" class="block mb-2 text-sm font-medium text-gray-700">
+                                            País
+                                        </label>
+                                        <input
+                                            type="text"
+                                            name="pais"
+                                            placeholder="España"
+                                            class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
+                                            id="pais"
+                                        >
+                                    </div>
+
+                                </div>
+
+                            </div>
+                        </div>
+                    </details>
+                    <details class="group rounded-xl border border-gray-200" data-crm-block="features">
+                        <summary class="flex items-center justify-between gap-3 min-h-[2.75rem] px-3 sm:px-4 py-2 cursor-pointer select-none rounded-xl text-sm font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 [&::-webkit-details-marker]:hidden list-none">
+                            <span>
+                                Características
+                                <span class="font-normal text-gray-500">· superficie, distribución, estado y situación</span>
+                            </span>
+                            <svg class="w-5 h-5 shrink-0 text-gray-500 transition-transform group-open:rotate-180" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="m19.5 8.25-7.5 7.5-7.5-7.5"/></svg>
+                        </summary>
+                        <div class="px-3 sm:px-4 pb-3 sm:pb-4 pt-1">
+                            <div class="grid grid-cols-2 md:grid-cols-3 gap-4">
+
+                                <div>
+                                    <label for="m2_utiles" class="block mb-2 text-sm font-medium text-gray-700">
+                                        M2 útiles
+                                    </label>
+                                    <input
+                                        type="number"
+                                        name="m2_utiles"
+                                        step="0.01"
+                                        min="0"
+                                        class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
+                                        id="m2_utiles"
+                                    >
+                                </div>
+
+                                <div>
+                                    <label for="m2_construidos" class="block mb-2 text-sm font-medium text-gray-700">
+                                        M2 construidos
+                                    </label>
+                                    <input
+                                        type="number"
+                                        name="m2_construidos"
+                                        step="0.01"
+                                        min="0"
+                                        class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
+                                        id="m2_construidos"
+                                    >
+                                </div>
+
+                                <div>
+                                    <label for="planta" class="block mb-2 text-sm font-medium text-gray-700">
+                                        Planta
+                                    </label>
+                                    <input
+                                        type="text"
+                                        name="planta"
+                                        placeholder="Ej: 3º"
+                                        class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
+                                        id="planta"
+                                    >
+                                </div>
+
+                                <div>
+                                    <label for="num_dormitorios" class="block mb-2 text-sm font-medium text-gray-700">
+                                        Dormitorios
+                                    </label>
+                                    <input
+                                        type="number"
+                                        name="num_dormitorios"
+                                        min="0"
+                                        class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
+                                        id="num_dormitorios"
+                                    >
+                                </div>
+
+                                <div>
+                                    <label for="num_banos_aseos" class="block mb-2 text-sm font-medium text-gray-700">
+                                        Baños y aseos
+                                    </label>
+                                    <input
+                                        type="number"
+                                        name="num_banos_aseos"
+                                        min="0"
+                                        class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
+                                        id="num_banos_aseos"
+                                    >
+                                </div>
+
+                                <div>
+                                    <label for="num_salones" class="block mb-2 text-sm font-medium text-gray-700">
+                                        Salones
+                                    </label>
+                                    <input
+                                        type="number"
+                                        name="num_salones"
+                                        min="0"
+                                        class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
+                                        id="num_salones"
+                                    >
+                                </div>
+
+                                <div>
+                                    <label for="num_terrazas" class="block mb-2 text-sm font-medium text-gray-700">
+                                        Terrazas
+                                    </label>
+                                    <input
+                                        type="number"
+                                        name="num_terrazas"
+                                        min="0"
+                                        class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
+                                        id="num_terrazas"
+                                    >
+                                </div>
+
+                                <div>
+                                    <label for="num_armarios" class="block mb-2 text-sm font-medium text-gray-700">
+                                        Armarios
+                                    </label>
+                                    <input
+                                        type="number"
+                                        name="num_armarios"
+                                        min="0"
+                                        class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
+                                        id="num_armarios"
+                                    >
+                                </div>
+
+                                <div>
+                                    <label for="num_garaje_aparcam" class="block mb-2 text-sm font-medium text-gray-700">
+                                        Garaje / Aparcam.
+                                    </label>
+                                    <input
+                                        type="number"
+                                        name="num_garaje_aparcam"
+                                        min="0"
+                                        class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
+                                        id="num_garaje_aparcam"
+                                    >
+                                </div>
+
+                                <div>
+                                    <label for="num_ascensores" class="block mb-2 text-sm font-medium text-gray-700">
+                                        Ascensores
+                                    </label>
+                                    <input
+                                        type="number"
+                                        name="num_ascensores"
+                                        min="0"
+                                        class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
+                                        id="num_ascensores"
+                                    >
+                                </div>
+
+                                <div>
+                                    <label for="num_despachos" class="block mb-2 text-sm font-medium text-gray-700">
+                                        Despachos
+                                    </label>
+                                    <input
+                                        type="number"
+                                        name="num_despachos"
+                                        min="0"
+                                        class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
+                                        id="num_despachos"
+                                    >
+                                </div>
+
+                                <div>
+                                    <label for="num_locales" class="block mb-2 text-sm font-medium text-gray-700">
+                                        Locales
+                                    </label>
+                                    <input
+                                        type="number"
+                                        name="num_locales"
+                                        min="0"
+                                        class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
+                                        id="num_locales"
+                                    >
+                                </div>
+
+                            </div>
+
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
+
+                                <div>
+                                    <label for="estado_inmueble" class="block mb-2 text-sm font-medium text-gray-700">
+                                        Estado del inmueble
+                                    </label>
+                                    <input
+                                        type="text"
+                                        name="estado_inmueble"
+                                        placeholder="Ej: Nuevo, A reformar"
+                                        class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
+                                        id="estado_inmueble"
+                                        list="estadoInmuebleOptions"
+                                    >
+                                    <datalist id="estadoInmuebleOptions">
+                                        <option value="Nuevo"></option>
+                                        <option value="Buen estado"></option>
+                                        <option value="A reformar"></option>
+                                        <option value="Reformado"></option>
+                                        <option value="En construcción"></option>
+                                        <option value="No disponible"></option>
+                                    </datalist>
+                                </div>
+
+                                <div>
+                                    <label for="situacion" class="block mb-2 text-sm font-medium text-gray-700">
+                                        Situación
+                                    </label>
+                                    <input
+                                        type="text"
+                                        name="situacion"
+                                        placeholder="Ej: Libre, Alquilado, Ocupado"
+                                        class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
+                                        id="situacion"
+                                        list="situacionOptions"
+                                    >
+                                    <datalist id="situacionOptions">
+                                        <option value="Libre"></option>
+                                        <option value="Alquilado"></option>
+                                        <option value="Ocupado"></option>
+                                    </datalist>
+                                </div>
+
+                            </div>
+                        </div>
+                    </details>
+                    <details class="group rounded-xl border border-gray-200" data-crm-block="owner">
+                        <summary class="flex items-center justify-between gap-3 min-h-[2.75rem] px-3 sm:px-4 py-2 cursor-pointer select-none rounded-xl text-sm font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 [&::-webkit-details-marker]:hidden list-none">
+                            <span>
+                                Cliente y captador
+                                <span class="font-normal text-gray-500">· también fecha de alta, llaves y mandato</span>
+                            </span>
+                            <svg class="w-5 h-5 shrink-0 text-gray-500 transition-transform group-open:rotate-180" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="m19.5 8.25-7.5 7.5-7.5-7.5"/></svg>
+                        </summary>
+                        <div class="px-3 sm:px-4 pb-3 sm:pb-4 pt-1">
+                            <p class="text-xs text-gray-500 mb-4">El ETL puede volver a asignarlos según el CRM.</p>
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div>
+                                    <label for="client_id" class="block mb-2 text-sm font-medium text-gray-700">
+                                        Cliente <span class="text-red-500">*</span>
+                                    </label>
+                                    <select
+                                        name="client_id"
+                                        class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
+                                        id="client_id"
+                                        required
+                                    >
+                                        <option value="">Seleccionar cliente</option>
+                                        {# Vista unificada con varias empresas: `data-companies` para que al
+                                           editar solo se elijan los de la empresa de la propiedad (fase D) #}
+                                        {% for client in clients %}
+                                        <option value="{{ client.id }}"{% if show_company_badges %} data-companies="{{ client.companies | map(attribute='id') | join(' ') }}"{% endif %}>{{ client.name }}</option>
+                                        {% endfor %}
+                                    </select>
+                                </div>
+
+                                <div>
+                                    <label for="agent_id" class="block mb-2 text-sm font-medium text-gray-700">
+                                        Agente <span class="text-red-500">*</span>
+                                    </label>
+                                    <select
+                                        name="agent_id"
+                                        class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
+                                        id="agent_id"
+                                        required
+                                    >
+                                        <option value="">Seleccionar agente</option>
+                                        {% for agent in agents %}
+                                        {# Dado de baja: solo aparece al editar una propiedad suya (PLAN_BAJA_USUARIOS.md §4.3) #}
+                                        <option value="{{ agent.id }}"{% if agent.is_active is false %} data-baja hidden disabled{% endif %}{% if show_company_badges %} data-companies="{{ agent.companies | map(attribute='id') | join(' ') }}"{% endif %}>{{ agent.name }}{% if agent.is_active is false %} (baja){% endif %}</option>
+                                        {% endfor %}
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
+
+                                <div>
+                                    <label for="fecha_alta" class="block mb-2 text-sm font-medium text-gray-700">
+                                        Fecha de alta
+                                    </label>
+                                    <input
+                                        type="date"
+                                        name="fecha_alta"
+                                        class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
+                                        id="fecha_alta"
+                                    >
+                                </div>
+
+                                <div>
+                                    <label for="llaves" class="block mb-2 text-sm font-medium text-gray-700">
+                                        Llaves
+                                    </label>
+                                    <input
+                                        type="text"
+                                        name="llaves"
+                                        placeholder="Ej: En oficina, juego nº 4"
+                                        class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
+                                        id="llaves"
+                                    >
+                                </div>
+
+                            </div>
+
+                            <div class="mt-4">
+                                <label for="mandato_acuerdo" class="block mb-2 text-sm font-medium text-gray-700">
+                                    Mandato / Acuerdo
+                                </label>
+                                <textarea
+                                    name="mandato_acuerdo"
+                                    placeholder="Condiciones del mandato de venta o acuerdo con el propietario..."
+                                    class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
+                                    id="mandato_acuerdo"
+                                    rows="2"
+                                ></textarea>
+                            </div>
+                        </div>
+                    </details>
                 </div>
-            </div>
+            </section>
 
-            <!-- Gestión -->
-            <div class="mb-6">
-                <h3 class="text-lg font-semibold text-gray-700 mb-4 flex items-center gap-2">
-                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l6.964-6.964A6 6 0 1121 9z"></path>
-                    </svg>
-                    Gestión
-                </h3>
-
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-
-                    <div>
-                        <label class="block mb-2 text-sm font-medium text-gray-700">
-                            Fecha de alta
-                        </label>
-                        <input
-                            type="date"
-                            name="fecha_alta"
-                            class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
-                            id="fecha_alta"
-                        >
-                    </div>
-
-                    <div>
-                        <label class="block mb-2 text-sm font-medium text-gray-700">
-                            Llaves
-                        </label>
-                        <input
-                            type="text"
-                            name="llaves"
-                            placeholder="Ej: En oficina, juego nº 4"
-                            class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
-                            id="llaves"
-                        >
-                    </div>
-
-                </div>
-
-                <div class="mt-4">
-                    <label class="block mb-2 text-sm font-medium text-gray-700">
-                        Mandato / Acuerdo
-                    </label>
-                    <textarea
-                        name="mandato_acuerdo"
-                        placeholder="Condiciones del mandato de venta o acuerdo con el propietario..."
-                        class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
-                        id="mandato_acuerdo"
-                        rows="2"
-                    ></textarea>
-                </div>
-            </div>
-
-            <!-- Estado (solo en modo edición) -->
-            <div id="statusContainer" class="mb-6 hidden">
-                <h3 class="text-lg font-semibold text-gray-700 mb-4 flex items-center gap-2">
-                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path>
-                    </svg>
-                    Estado comercial
-                </h3>
-
-                <select
-                    id="status"
-                    name="status"
-                    class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
-                >
-                    <option value="Activa">Activa</option>
-                    <option value="Reservada">Reservada</option>
-                    <option value="Pausada">Pausada</option>
-                    <option value="Vendida">Vendida</option>
-                    <option value="Retirada">Retirada</option>
-                    <option value="Archivada">Archivada</option>
-                </select>
-            </div>
-
-            <!-- Configuración de Informes Automáticos -->
-            <div class="mb-6">
-                <h3 class="text-lg font-semibold text-gray-700 mb-4 flex items-center gap-2">
-                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path>
-                    </svg>
-                    Informes Automáticos
-                </h3>
-
-                <div class="space-y-4">
+            <!-- Informes automáticos: desplegable cerrado al final (PLAN_PROPIEDADES_FORMULARIO_EDITAR.md D2) -->
+            <details class="group rounded-xl border border-gray-200 mb-6" data-reports-block>
+                <summary class="flex items-center justify-between gap-3 min-h-[2.75rem] px-3 sm:px-4 py-2 cursor-pointer select-none rounded-xl text-sm font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 [&::-webkit-details-marker]:hidden list-none">
+                    <span>
+                        Informes automáticos
+                        <span class="font-normal text-gray-500">· envío periódico al cliente</span>
+                    </span>
+                    <svg class="w-5 h-5 shrink-0 text-gray-500 transition-transform group-open:rotate-180" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="m19.5 8.25-7.5 7.5-7.5-7.5"/></svg>
+                </summary>
+                <div class="px-3 sm:px-4 pb-3 sm:pb-4 pt-1 space-y-4">
                     <!-- Checkbox principal -->
                     <label class="flex items-start gap-3 p-4 border border-gray-200 rounded-xl hover:bg-gray-50 transition-colors cursor-pointer">
                         <input
@@ -664,7 +748,7 @@
                     <div id="reportScheduleContainer" class="pl-8 space-y-4 hidden">
                         <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                             <div>
-                                <label class="block mb-2 text-sm font-medium text-gray-700">
+                                <label for="report_frequency" class="block mb-2 text-sm font-medium text-gray-700">
                                     Frecuencia
                                 </label>
                                 <select
@@ -680,7 +764,7 @@
                             </div>
 
                             <div>
-                                <label class="block mb-2 text-sm font-medium text-gray-700">
+                                <label for="report_day" class="block mb-2 text-sm font-medium text-gray-700">
                                     Día del mes
                                 </label>
                                 <input
@@ -696,7 +780,7 @@
                             </div>
 
                             <div>
-                                <label class="block mb-2 text-sm font-medium text-gray-700">
+                                <label for="report_hour" class="block mb-2 text-sm font-medium text-gray-700">
                                     Hora de envío
                                 </label>
                                 <input
@@ -720,7 +804,7 @@
                         </div>
                     </div>
                 </div>
-            </div>
+            </details>
 
             <div class="flex justify-end gap-3 mt-6 pt-6 border-t border-gray-200">
                 <button
@@ -733,7 +817,7 @@
 
                 <button
                     type="submit"
-                    class="bg-black hover:bg-gray-800 text-white px-6 py-3 rounded-xl transition-colors font-medium flex items-center gap-2"
+                    class="bg-gray-900 hover:bg-gray-800 text-white px-6 py-3 rounded-xl transition-colors font-medium flex items-center gap-2"
                 >
                     <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path>
@@ -870,6 +954,32 @@ function filterCompanyOptions(companyId) {
     });
 }
 
+// «Datos del CRM» (PLAN_PROPIEDADES_FORMULARIO_EDITAR.md D2, D6): al editar, bloques
+// cerrados y el aviso del ETL; en el alta, abiertos (hay que rellenarlos) y el
+// aviso de la referencia.
+function setCrmMode(editing) {
+    document.querySelectorAll("#propertyForm details[data-crm-block]").forEach((block) => {
+        block.open = !editing;
+    });
+    document.getElementById("crmNoticeEdit").classList.toggle("hidden", !editing);
+    document.getElementById("crmNoticeCreate").classList.toggle("hidden", editing);
+}
+
+// Marcas manuales (D3): casillas según los data-* del botón Editar
+function setPropertyFlags(data) {
+    document.getElementById("garage_optional").checked = !!data && data.garageOptional === "true";
+    document.getElementById("installment_sale").checked = !!data && data.installmentSale === "true";
+}
+
+// Un obligatorio vacío dentro de un bloque cerrado: se abre el bloque antes de
+// que el navegador lo señale (si no, no puede enfocarlo y el envío no avisa)
+document.getElementById("propertyForm").addEventListener("invalid", (event) => {
+    const block = event.target.closest("details");
+    if (block && !block.open) {
+        block.open = true;
+    }
+}, true);
+
 function openModal() {
     const modal = document.getElementById("propertyModal");
     toggleInactiveAgentOptions();
@@ -883,6 +993,9 @@ function openModal() {
     document.getElementById("auto_send_report").checked = false;
     document.getElementById("reportScheduleContainer").classList.add("hidden");
 
+    setPropertyFlags(null);
+    setCrmMode(false);
+
     modal.classList.remove("hidden");
     modal.classList.add("flex");
     updateProvinciaHint();
@@ -893,6 +1006,7 @@ function editProperty(data) {
 
     document.getElementById("modalTitle").innerText = "Actualizar Propiedad";
     document.getElementById("statusContainer").classList.remove("hidden");
+    setCrmMode(true);
     document.getElementById("property_id").value = data.id || "";
     toggleInactiveAgentOptions(data.agentId);
     filterCompanyOptions(data.companyId);
@@ -932,6 +1046,8 @@ function editProperty(data) {
         scheduleContainer.classList.add("hidden");
     }
 
+    setPropertyFlags(data);
+
     document.getElementById("propertyForm").action = "/properties/update";
     updateProvinciaHint();
 }
@@ -950,5 +1066,13 @@ function closeModal() {
     modal.classList.add("hidden");
     document.getElementById("propertyForm").reset();
 }
+
+// Escape cierra el modal (como los de ui.modal)
+document.addEventListener("keydown", (event) => {
+    const modal = document.getElementById("propertyModal");
+    if (event.key === "Escape" && modal && !modal.classList.contains("hidden")) {
+        closeModal();
+    }
+});
 
 </script>

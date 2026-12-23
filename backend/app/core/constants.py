@@ -193,7 +193,7 @@ class PropertyFlag:
     ALL = (GARAGE_OPTIONAL, INSTALLMENT_SALE)
 
     LABELS = {
-        GARAGE_OPTIONAL: "Garaje opcional",
+        GARAGE_OPTIONAL: "Garaje",
         INSTALLMENT_SALE: "Venta por cuotas",
     }
 
@@ -203,7 +203,7 @@ class PropertyFlag:
     }
 
     BADGES = {
-        GARAGE_OPTIONAL: "Garaje opcional",
+        GARAGE_OPTIONAL: "Garaje",
         INSTALLMENT_SALE: "Cuotas",
     }
 

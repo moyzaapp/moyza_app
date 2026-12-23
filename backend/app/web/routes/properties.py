@@ -138,6 +138,13 @@ def _build_change_logs(property_obj, new_values: dict, user_id: int, db) -> list
         old_str = _str(old_val)
         new_str = _str(new_val)
 
+        # Marcas manuales (PLAN_PROPIEDADES_FORMULARIO_EDITAR.md D3): «Sí» / «No»
+        # en el historial, como el bloque «Marcas» del detalle
+        if field in PropertyFlag.ALL:
+            if bool(old_val) == bool(new_val):
+                continue
+            old_str, new_str = _yes_no(old_val), _yes_no(new_val)
+
         if old_str == new_str:
             continue
 
@@ -185,6 +192,23 @@ def _property_flag_items() -> list[dict]:
 
 def _yes_no(value) -> str:
     return "Sí" if value else "No"
+
+
+_CHECKED_VALUES = ("true", "1", "on", "yes")
+
+
+def flag_values_from_form(form) -> dict:
+    """Casillas de las marcas manuales de un formulario: {columna: bool}.
+
+    Modal de Propiedades y formulario Off-Market (PLAN_PROPIEDADES_FORMULARIO_EDITAR.md
+    D3, D4). Una casilla sin marcar no viaja: cuenta como False. Se lee del
+    formulario (y no con `Form(False)`) para que las llamadas en proceso de los
+    tests, que no pasan estos argumentos, no tomen el `FieldInfo` por un True.
+    """
+    return {
+        flag: str(form.get(flag) or "").strip().lower() in _CHECKED_VALUES
+        for flag in PropertyFlag.ALL
+    }
 
 
 def _public_url_field(form) -> tuple[dict, str | None]:
@@ -805,7 +829,9 @@ async def create_property(
             status=PropertyStatus.ACTIVE,
             company_id=company.id,
             **external_fields,
-            **public_url_fields
+            **public_url_fields,
+            # Marcas del bloque «Gestión en la app» (PLAN_PROPIEDADES_FORMULARIO_EDITAR.md D3)
+            **flag_values_from_form(form)
         )
 
         db.add(property_item)
@@ -845,6 +871,13 @@ async def update_property(
     report_hour: int = Form(None),
     db: Session = Depends(get_db)
 ):
+
+    # El modal «Editar» es solo del admin (PLAN_PROPIEDADES_FORMULARIO_EDITAR.md D1):
+    # el botón ya no se pinta para un agente y esto cubre peticiones manipuladas
+    if not is_admin(getattr(request.state, "user", None)):
+        response = RedirectResponse(url=f"/properties/{property_id}", status_code=302)
+        set_flash(response, "error", "Solo el administrador puede editar propiedades")
+        return response
 
     if not PropertyStatus.is_valid(status):
         logger.warning(
@@ -931,7 +964,8 @@ async def update_property(
             "report_day": report_day,
             "report_hour": report_hour,
         }
-        all_new = {**new_core, **external_fields, **public_url_fields}
+        # Marcas manuales (D3): van al historial con «Sí» / «No» como el resto
+        all_new = {**new_core, **external_fields, **public_url_fields, **flag_values_from_form(form)}
 
         change_logs = _build_change_logs(property, all_new, user_id, db)
 
@@ -1277,7 +1311,7 @@ async def update_property_flags(
     installment_sale: bool = Form(False),
     db: Session = Depends(get_db),
 ):
-    """Bloque «Marcas» del detalle: «Garaje opcional» y «Venta por cuotas».
+    """Bloque «Marcas» del detalle: «Garaje» y «Venta por cuotas».
 
     Solo el admin, sobre una propiedad de la empresa activa (del CRM u
     Off-Market). Cada marca que cambia se apunta en el historial con «Sí» /
@@ -1287,7 +1321,7 @@ async def update_property_flags(
     detail_url = f"/properties/{property_id}"
     if not is_admin(request.state.user):
         response = RedirectResponse(url=detail_url, status_code=303)
-        set_flash(response, "error", "Solo el administrador puede marcar el garaje opcional o la venta por cuotas.")
+        set_flash(response, "error", "Solo el administrador puede marcar el garaje o la venta por cuotas.")
         return response
 
     property_item = get_property_in_company(db, property_id, get_company_ids(request))
@@ -1318,7 +1352,7 @@ async def update_property_flags(
 
     response = RedirectResponse(url=detail_url, status_code=303)
     if not logs:
-        set_flash(response, "info", "Sin cambios en las marcas")
+        set_flash(response, "info", "Sin cambios en las características extra")
         return response
 
     try:
@@ -1328,10 +1362,10 @@ async def update_property_flags(
         db.rollback()
         logger.exception("Error guardando las marcas de la propiedad: property_id=%s", property_id)
         response = RedirectResponse(url=detail_url, status_code=303)
-        set_flash(response, "error", "Ocurrió un error al guardar las marcas")
+        set_flash(response, "error", "Ocurrió un error al guardar las características extra")
         return response
 
-    set_flash(response, "success", "Marcas guardadas")
+    set_flash(response, "success", "Características extra guardadas")
     return response
 
 

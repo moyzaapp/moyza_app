@@ -1,5 +1,5 @@
 """
-Marcas manuales «Garaje opcional» y «Venta por cuotas» de las propiedades
+Marcas manuales «Garaje» y «Venta por cuotas» de las propiedades
 (PLAN_PROPIEDADES_MARCAS_GARAJE_CUOTAS.md).
 
 - Migración e7f8a9b0c1d2: dos columnas Boolean NOT NULL con default false.
@@ -56,7 +56,7 @@ def db():
 @pytest.fixture
 def env(db):
     """MOYZA y MOES; admin de MOYZA; Ana y Bea (agentes de MOYZA, Ana con usuario).
-    Propiedades de Ana: con garaje opcional, con cuotas (No disponible), sin
+    Propiedades de Ana: con garaje, con cuotas (No disponible), sin
     marcas y archivada con las dos; de Bea con las dos; de MOES con las dos."""
     from app.models.agent import Agent
     from app.models.client import Client
@@ -224,14 +224,14 @@ def test_migracion_revision_y_columnas(db):
 
 def test_constante_unica_fuente():
     assert PropertyFlag.ALL == ("garage_optional", "installment_sale")
-    assert PropertyFlag.LABELS == {"garage_optional": "Garaje opcional", "installment_sale": "Venta por cuotas"}
+    assert PropertyFlag.LABELS == {"garage_optional": "Garaje", "installment_sale": "Venta por cuotas"}
     assert PropertyFlag.FILTERS == {"garage_optional": "garaje_opcional", "installment_sale": "venta_cuotas"}
-    assert PropertyFlag.BADGES == {"garage_optional": "Garaje opcional", "installment_sale": "Cuotas"}
+    assert PropertyFlag.BADGES == {"garage_optional": "Garaje", "installment_sale": "Cuotas"}
     assert PropertyFlag.for_filter("venta_cuotas") == "installment_sale"
     assert PropertyFlag.for_filter("off_market") is None
 
     from app.web.routes.properties import _FIELD_LABELS
-    assert _FIELD_LABELS["garage_optional"] == "Garaje opcional"
+    assert _FIELD_LABELS["garage_optional"] == "Garaje"
     assert _FIELD_LABELS["installment_sale"] == "Venta por cuotas"
 
 
@@ -255,19 +255,19 @@ def test_admin_marca_y_desmarca_con_historial(env):
     assert response.status_code == 303
     assert response.headers["location"] == f"/properties/{prop.id}"
     flash = _flash(response)
-    assert flash["category"] == "success" and flash["message"] == "Marcas guardadas"
+    assert flash["category"] == "success" and flash["message"] == "Características extra guardadas"
     p = _reload(env, prop)
     assert p.garage_optional is True and p.installment_sale is True
     logs = _logs(env, prop)
     assert [(l.field_name, l.field_label, l.old_value, l.new_value) for l in logs] == [
-        ("garage_optional", "Garaje opcional", "No", "Sí"),
+        ("garage_optional", "Garaje", "No", "Sí"),
         ("installment_sale", "Venta por cuotas", "No", "Sí"),
     ]
     assert all(l.changed_by_id == env.admin.id for l in logs)
 
     # Desmarca solo una: un log más
     response = _post_flags(env, env.admin, prop, garage=False, installment=True)
-    assert _flash(response)["message"] == "Marcas guardadas"
+    assert _flash(response)["message"] == "Características extra guardadas"
     p = _reload(env, prop)
     assert p.garage_optional is False and p.installment_sale is True
     logs = _logs(env, prop)
@@ -316,7 +316,7 @@ def test_admin_contadores_y_tarjetas(env):
     assert _card_count(html, GARAGE_CARD) == 2
     # Cuotas: Ana (No disponible) y Bea
     assert _card_count(html, INSTALLMENT_CARD) == 2
-    assert "Ver propiedades con garaje opcional" in html
+    assert "Ver propiedades con garaje" in html
     assert "Ver propiedades con venta por cuotas" in html
 
 
@@ -328,7 +328,7 @@ def test_admin_filtro_garaje_opcional(env):
     assert "PYTEST-FLAGS Normal Ana" not in html
     assert "PYTEST-FLAGS Archivada Ana" not in html
     assert "PYTEST-FLAGS Ambas MOES" not in html
-    assert re.search(r"Garaje opcional\s*·\s*2\b", html)
+    assert re.search(r"Garaje\s*·\s*2\b", html)
     assert "Quitar filtro" in html
     assert 'name="filtro" value="garaje_opcional"' in html
 
@@ -368,7 +368,7 @@ def test_sin_marcadas_no_salen_las_tarjetas_salvo_filtro_activo(env):
     filtered = _list_html(env, env.admin, "garaje_opcional")
     assert _card_count(filtered, GARAGE_CARD) == 0
     assert INSTALLMENT_CARD not in filtered
-    assert "No hay propiedades con garaje opcional" in filtered
+    assert "No hay propiedades con garaje" in filtered
 
     filtered = _list_html(env, env.admin, "venta_cuotas")
     assert _card_count(filtered, INSTALLMENT_CARD) == 0
@@ -403,11 +403,11 @@ def _row(html, title):
 def test_badges_en_la_fila(env):
     html = _list_html(env, env.admin)
     row = _row(html, "PYTEST-FLAGS Ambas Bea")
-    assert _badge(row, "Garaje opcional") and _badge(row, "Cuotas")
+    assert _badge(row, "Garaje") and _badge(row, "Cuotas")
     row = _row(html, "PYTEST-FLAGS Garaje Ana")
-    assert _badge(row, "Garaje opcional") and not _badge(row, "Cuotas")
+    assert _badge(row, "Garaje") and not _badge(row, "Cuotas")
     row = _row(html, "PYTEST-FLAGS Normal Ana")
-    assert not _badge(row, "Garaje opcional") and not _badge(row, "Cuotas")
+    assert not _badge(row, "Garaje") and not _badge(row, "Cuotas")
 
 
 def test_badges_en_resto_de_propiedades(env):
@@ -419,7 +419,7 @@ def test_badges_en_resto_de_propiedades(env):
                                            phone_country_code_other=None, db=env.db))
     html = response.body.decode("utf-8")
     row = _row(html, "PYTEST-FLAGS Ambas Bea")
-    assert _badge(row, "Garaje opcional") and _badge(row, "Cuotas")
+    assert _badge(row, "Garaje") and _badge(row, "Cuotas")
 
 
 def test_detalle_badges_y_bloque_marcas_solo_admin(env):
@@ -430,13 +430,13 @@ def test_detalle_badges_y_bloque_marcas_solo_admin(env):
     assert "El CRM no tiene estos datos: se marcan aquí a mano y el ETL no los toca." in admin_html
     assert re.search(r'name="garage_optional"[^>]*checked', admin_html)
     assert not re.search(r'name="installment_sale"[^>]*checked', admin_html)
-    assert _badge(admin_html, "Garaje opcional")
+    assert _badge(admin_html, "Garaje")
 
     agent_html = _detail_html(env, env.ana_user, prop)
     assert 'id="marcas"' not in agent_html
     assert "/flags" not in agent_html
     # El badge de la cabecera sí lo ve el agente
-    assert _badge(agent_html, "Garaje opcional")
+    assert _badge(agent_html, "Garaje")
     assert not _badge(agent_html, "Cuotas")
 
 
@@ -445,4 +445,4 @@ def test_detalle_historial_con_las_marcas(env):
     _post_flags(env, env.admin, prop, garage=True)
     for user in (env.admin, env.ana_user):
         html = _detail_html(env, user, _reload(env, prop))
-        assert re.search(r'Garaje opcional\s*</span>\s*</td>.*?title="No".*?title="Sí"', html, re.S)
+        assert re.search(r'Garaje\s*</span>\s*</td>.*?title="No".*?title="Sí"', html, re.S)

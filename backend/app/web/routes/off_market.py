@@ -239,6 +239,9 @@ def _values_from_property(prop) -> dict:
         "agent_id": str(prop.agent_id or ""),
         "client_id": str(prop.client_id or ""),
         "status": prop.status or PropertyStatus.ACTIVE,
+        # Casillas «Marcas de la app» (PLAN_PROPIEDADES_FORMULARIO_EDITAR.md D4)
+        "garage_optional": "true" if prop.garage_optional else "",
+        "installment_sale": "true" if prop.installment_sale else "",
         # Al editar, el propietario actual sale elegido en la lista
         "owner_mode": "list",
     }

@@ -57,7 +57,7 @@ Propiedades
 {% set show_no_agent_card = is_admin and (no_agent_count or filtro == 'sin_agente') %}
 {# «Off-market» (blue: indigo no está en tokens.md; PLAN_PROPIEDADES_OFF_MARKET.md D17): admin y agente, solo si hay alguna o es el filtro activo #}
 {% set show_off_market_card = off_market_count or filtro == 'off_market' %}
-{# «Garaje opcional» y «Venta por cuotas» (blue, informativo como «Off-market»; PLAN_PROPIEDADES_MARCAS_GARAJE_CUOTAS.md D4):
+{# «Garaje» y «Venta por cuotas» (blue, informativo como «Off-market»; PLAN_PROPIEDADES_MARCAS_GARAJE_CUOTAS.md D4):
    marcas manuales del admin, admin y agente, solo si hay alguna o es el filtro activo #}
 {% set show_garage_card = garage_optional_count or filtro == 'garaje_opcional' %}
 {% set show_installment_card = installment_sale_count or filtro == 'venta_cuotas' %}
@@ -206,7 +206,7 @@ Propiedades
     {% if show_garage_card %}
     <a
         href="/properties?filtro=garaje_opcional"
-        title="Ver propiedades con garaje opcional"
+        title="Ver propiedades con garaje"
         class="block bg-white rounded-2xl p-4 sm:p-6 border-2 hover:shadow-lg transition-all
                {% if filtro == 'garaje_opcional' %}border-blue-500 ring-2 ring-blue-500/30{% else %}border-gray-200 hover:border-gray-400{% endif %}"
     >
@@ -214,7 +214,7 @@ Propiedades
         <div class="flex items-center justify-between">
             <div>
                 <p class="text-gray-500 text-xs sm:text-sm">
-                    Garaje opcional
+                    Garaje
                 </p>
 
                 <h2 class="text-2xl sm:text-3xl font-bold text-blue-600 mt-1 sm:mt-2">
@@ -329,7 +329,10 @@ Propiedades
 
 {% endif %}
 
+{# Modal de alta y edición: solo el admin (PLAN_PROPIEDADES_FORMULARIO_EDITAR.md D1) #}
+{% if is_admin %}
 {% include 'properties/form.html' %}
+{% endif %}
 
 {# La ordenación por columnas (table.js-sortable) la hace ui.js, cargado en base.html #}
 
