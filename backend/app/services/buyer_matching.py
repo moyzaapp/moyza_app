@@ -75,6 +75,12 @@ PLAN_PERFIL_OBLIGATORIO.md también las creadas con referencia):
   True = con terraza (`num_terrazas >= 1`; sin dato o 0 = sin terraza, como el
   garaje). Select opcional de dos opciones (`TerracePreference`: "" / "yes";
   `parse_terrace`, `terrace_value`).
+- Marcas manuales de la propiedad (PLAN_PERFIL_GARAJE_OPCIONAL_CUOTAS.md):
+  `garage_optional` y `installment_sale` NULL = indiferente, True = solo
+  propiedades con esa marca (`Property.garage_optional` /
+  `Property.installment_sale`, las pone el admin; no vienen del CRM). Selects
+  opcionales de dos opciones (`FlagPreference`: "" / "yes"; `parse_flag`,
+  `flag_value`).
 - `criteria_summary`: resumen corto para listados, notas y cabeceras
   ("Piso · Jaén · 2-3 dorm · ≤ 150.000 €"; con m², "Terreno · Jaén ·
   ≥ 500 m² · ≥ 50.000 €", D5).
@@ -91,7 +97,9 @@ from app.core.config import settings
 from app.core.constants import (
     BusinessType,
     ElevatorPreference,
+    FlagPreference,
     GaragePreference,
+    PropertyFlag,
     PropertyStatus,
     PropertyTypeGroup,
     TerracePreference,
@@ -465,6 +473,11 @@ def _matching_filters(query, criteria: BuyerSearchCriteria, company_id: Optional
     # Terraza: igual que el garaje; sin dato de terrazas = sin terraza
     if criteria.terrace is True:
         query = query.filter(Property.num_terrazas >= 1)
+    # Marcas manuales del admin (PLAN_PERFIL_GARAJE_OPCIONAL_CUOTAS.md, D6)
+    if criteria.garage_optional is True:
+        query = query.filter(Property.garage_optional.is_(True))
+    if criteria.installment_sale is True:
+        query = query.filter(Property.installment_sale.is_(True))
     return query
 
 
@@ -534,7 +547,9 @@ def criteria_matches_property(criteria: BuyerSearchCriteria, prop) -> bool:
     `property_type` antiguo), operación, precio, dormitorios, superficie
     (`property_surface`: construidos o útiles; sin dato no cumple,
     PLAN_PERFIL_TERRENOS_LOCALES.md D4), baños, ascensor (NULL = sin), garaje
-    (sin dato = sin garaje) y terraza (sin dato = sin terraza).
+    (sin dato = sin garaje), terraza (sin dato = sin terraza) y las marcas
+    manuales «Garaje opcional» y «Venta por cuotas» (vacía = sin marcar,
+    PLAN_PERFIL_GARAJE_OPCIONAL_CUOTAS.md D6).
     """
     if criteria is None or prop is None:
         return False
@@ -578,6 +593,10 @@ def criteria_matches_property(criteria: BuyerSearchCriteria, prop) -> bool:
     if criteria.garage is True and not _at_least(prop.num_garaje_aparcam, 1):
         return False
     if criteria.terrace is True and not _at_least(prop.num_terrazas, 1):
+        return False
+    if criteria.garage_optional is True and not prop.garage_optional:
+        return False
+    if criteria.installment_sale is True and not prop.installment_sale:
         return False
     return True
 
@@ -867,6 +886,18 @@ def terrace_value(criteria: Optional[BuyerSearchCriteria]) -> str:
     return TerracePreference.YES
 
 
+def parse_flag(value) -> Optional[bool]:
+    """Marca manual del perfil: 'yes' -> True; vacío o cualquier otro valor -> None (indiferente)."""
+    return True if str(value or "").strip().lower() == FlagPreference.YES else None
+
+
+def flag_value(criteria: Optional[BuyerSearchCriteria], flag: str) -> str:
+    """Valor del select de una marca (`PropertyFlag`) para un perfil guardado: 'yes' o '' (indiferente)."""
+    if criteria is None or not getattr(criteria, flag):
+        return FlagPreference.ANY
+    return FlagPreference.YES
+
+
 def apply_profile(
     criteria: BuyerSearchCriteria,
     *,
@@ -887,6 +918,8 @@ def apply_profile(
     elevator=None,
     garage=None,
     terrace=None,
+    garage_optional=None,
+    installment_sale=None,
     notes=None,
     agent_id=None,
     now: Optional[datetime] = None,
@@ -899,6 +932,7 @@ def apply_profile(
     Ascensor: `parse_elevator` ('yes' / 'no' / vacío = indiferente).
     Garaje: `parse_garage` ('yes' / vacío = indiferente).
     Terraza: `parse_terrace` ('yes' / vacío = indiferente).
+    Garaje opcional y venta por cuotas: `parse_flag` ('yes' / vacío = indiferente).
     Tipo de inmueble: `property_types` (lista de las casillas marcadas); si no
     llega, vale el `property_type` único de antes. Se guardan la lista y su
     texto ("Piso, Casa") en `property_type`.
@@ -940,6 +974,8 @@ def apply_profile(
     criteria.elevator = parse_elevator(elevator)
     criteria.garage = parse_garage(garage)
     criteria.terrace = parse_terrace(terrace)
+    criteria.garage_optional = parse_flag(garage_optional)
+    criteria.installment_sale = parse_flag(installment_sale)
     criteria.notes = (notes or "").strip() or None
     criteria.updated_at = now or datetime.utcnow()
     return criteria
@@ -1052,6 +1088,9 @@ def criteria_parts(criteria: Optional[BuyerSearchCriteria]) -> list:
         parts.append("con garaje")
     if criteria.terrace:
         parts.append("con terraza")
+    for flag in PropertyFlag.ALL:
+        if getattr(criteria, flag):
+            parts.append(f"con {PropertyFlag.LABELS[flag].lower()}")
     price = _price_range(criteria.min_price, criteria.max_price)
     if price:
         parts.append(price)

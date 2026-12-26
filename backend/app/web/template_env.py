@@ -9,8 +9,8 @@ from app.core import geo
 from app.core.address import street_only
 from app.core.config import settings
 from app.core.constants import (AlertOrigin, BusinessType, CashPreference, CoBuyerPreference, ContractType,
-                                ElevatorPreference, FinancingStatus, GaragePreference, HomePurpose,
-                                LoansPreference, PaymentsCount, PhoneCountryCodes, PropertyTypeGroup,
+                                ElevatorPreference, FinancingStatus, FlagPreference, GaragePreference, HomePurpose,
+                                LoansPreference, PaymentsCount, PhoneCountryCodes, PropertyFlag, PropertyTypeGroup,
                                 TerracePreference, VisitStatus, age_choices)
 from app.core.phone import phone_display, split_phone, tel_href, whatsapp_url
 from app.services.property_link import property_public_url
@@ -150,6 +150,10 @@ templates.env.globals["ElevatorPreference"] = ElevatorPreference
 templates.env.globals["GaragePreference"] = GaragePreference
 # Select "Terraza" del perfil (PLAN_PERFIL_DORMITORIOS_TERRAZA.md)
 templates.env.globals["TerracePreference"] = TerracePreference
+# Selects "Garaje opcional" y "Venta por cuotas" del perfil, con las etiquetas de
+# las marcas de la propiedad (PLAN_PERFIL_GARAJE_OPCIONAL_CUOTAS.md)
+templates.env.globals["FlagPreference"] = FlagPreference
+templates.env.globals["PropertyFlag"] = PropertyFlag
 # Tipos sin dormitorios (terrenos, suelos, parcelas y locales) del formulario del
 # perfil y sus ayudas (PLAN_PERFIL_TERRENOS_LOCALES.md)
 templates.env.globals["PropertyTypeGroup"] = PropertyTypeGroup

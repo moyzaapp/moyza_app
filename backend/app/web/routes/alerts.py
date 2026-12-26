@@ -571,11 +571,13 @@ def _can_hold_profile(alert: PropertyAlert) -> bool:
 # `elevator` (PLAN_PERFIL_ZONAS.md, fase C): "yes" / "no" / vacío (indiferente);
 # con valor cuenta como dato del perfil (`_profile_values_present`).
 # `garage` y `terrace` (PLAN_PERFIL_DORMITORIOS_TERRAZA.md): "yes" / vacío
-# (indiferente), mismo trato que el ascensor.
+# (indiferente), mismo trato que el ascensor. Igual `garage_optional` e
+# `installment_sale`, las marcas manuales de la propiedad
+# (PLAN_PERFIL_GARAJE_OPCIONAL_CUOTAS.md).
 # `min_m2` / `max_m2` (PLAN_PERFIL_TERRENOS_LOCALES.md, D3): opcionales, solo
 # se guardan si algún tipo marcado es terreno, suelo, parcela o local.
 PROFILE_TEXT_FIELDS = ("property_type", "min_price", "max_price", "min_bedrooms", "max_bedrooms", "min_m2", "max_m2",
-                       "min_bathrooms", "elevator", "garage", "terrace")
+                       "min_bathrooms", "elevator", "garage", "terrace", "garage_optional", "installment_sale")
 PROFILE_LOCATION_FIELDS = ("country", "province")
 
 
@@ -655,6 +657,8 @@ def _profile_kwargs(alert: PropertyAlert, values: dict, criteria: Optional[Buyer
         elevator=values["elevator"],
         garage=values["garage"],
         terrace=values["terrace"],
+        garage_optional=values["garage_optional"],
+        installment_sale=values["installment_sale"],
         notes=values["notes"],
         agent_id=alert.agent_id,
     )
@@ -2432,6 +2436,8 @@ async def save_alert_search_profile(
     elevator: str = Form(None),
     garage: str = Form(None),
     terrace: str = Form(None),
+    garage_optional: str = Form(None),
+    installment_sale: str = Form(None),
     notes: str = Form(None),
     db: Session = Depends(get_db)
 ):
@@ -2499,7 +2505,8 @@ async def save_alert_search_profile(
     values = _profile_values(
         form_data, property_type=property_type, min_price=min_price, max_price=max_price,
         min_bedrooms=min_bedrooms, max_bedrooms=max_bedrooms, min_bathrooms=min_bathrooms, elevator=elevator,
-        garage=garage, terrace=terrace, notes=notes,
+        garage=garage, terrace=terrace, garage_optional=garage_optional, installment_sale=installment_sale,
+        notes=notes,
     )
 
     # Operación elegida en el perfil (si cambia, cambia la de la alerta). Se lee
@@ -4332,6 +4339,8 @@ async def save_search_criteria(
     elevator: str = Form(None),
     garage: str = Form(None),
     terrace: str = Form(None),
+    garage_optional: str = Form(None),
+    installment_sale: str = Form(None),
     notes: str = Form(None),
     db: Session = Depends(get_db)
 ):
@@ -4407,6 +4416,8 @@ async def save_search_criteria(
         elevator=elevator,
         garage=garage,
         terrace=terrace,
+        garage_optional=garage_optional,
+        installment_sale=installment_sale,
         notes=notes,
         agent_id=agent_id,
     )

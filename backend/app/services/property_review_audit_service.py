@@ -179,6 +179,11 @@ def reasons_not_matching(criteria, prop) -> list:
         reasons.append(f"Garaje: el perfil lo pide y la propiedad tiene {_num(prop.num_garaje_aparcam)} plazas")
     if criteria.terrace is True and not buyer_matching._at_least(prop.num_terrazas, 1):
         reasons.append(f"Terraza: el perfil la pide y la propiedad tiene {_num(prop.num_terrazas)} terrazas")
+    # Marcas manuales del admin (PLAN_PERFIL_GARAJE_OPCIONAL_CUOTAS.md, D6)
+    if criteria.garage_optional is True and not prop.garage_optional:
+        reasons.append("Garaje opcional: el perfil lo pide y la propiedad no lo tiene marcado")
+    if criteria.installment_sale is True and not prop.installment_sale:
+        reasons.append("Venta por cuotas: el perfil la pide y la propiedad no la tiene marcada")
     return reasons
 
 

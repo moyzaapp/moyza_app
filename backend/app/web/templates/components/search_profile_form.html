@@ -280,6 +280,19 @@
                          id=prefix ~ "Terrace") }}
         </div>
 
+        {# Garaje opcional y venta por cuotas (PLAN_PERFIL_GARAJE_OPCIONAL_CUOTAS.md): marcas
+           manuales que pone el admin en la propiedad (no vienen del CRM); opcionales,
+           Indiferente por defecto; "Requerido" deja solo las propiedades marcadas. A todo el
+           ancho para no dejar hueco en la rejilla de escritorio #}
+        <div class="grid grid-cols-2 gap-3 sm:col-span-2">
+            {{ ui.select("garage_optional", PropertyFlag.LABELS["garage_optional"], FlagPreference.choices("garage_optional"),
+                         value=(FlagPreference.YES if c and c.garage_optional else FlagPreference.ANY), empty=none,
+                         id=prefix ~ "GarageOptional") }}
+            {{ ui.select("installment_sale", PropertyFlag.LABELS["installment_sale"], FlagPreference.choices("installment_sale"),
+                         value=(FlagPreference.YES if c and c.installment_sale else FlagPreference.ANY), empty=none,
+                         id=prefix ~ "InstallmentSale") }}
+        </div>
+
         {# Precio: en la regla normal el máximo es mínimo del perfil (`required` +
            `data-profile-min`); en la relajada basta el mín. o el máx. (grupo
            `data-price-min`, lo valida search-profile.js y el servidor) #}

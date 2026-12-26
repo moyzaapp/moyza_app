@@ -1311,7 +1311,7 @@ async def update_property_flags(
     installment_sale: bool = Form(False),
     db: Session = Depends(get_db),
 ):
-    """Bloque «Marcas» del detalle: «Garaje» y «Venta por cuotas».
+    """Bloque «Marcas» del detalle: «Garaje opcional» y «Venta por cuotas».
 
     Solo el admin, sobre una propiedad de la empresa activa (del CRM u
     Off-Market). Cada marca que cambia se apunta en el historial con «Sí» /
@@ -1321,7 +1321,7 @@ async def update_property_flags(
     detail_url = f"/properties/{property_id}"
     if not is_admin(request.state.user):
         response = RedirectResponse(url=detail_url, status_code=303)
-        set_flash(response, "error", "Solo el administrador puede marcar el garaje o la venta por cuotas.")
+        set_flash(response, "error", "Solo el administrador puede marcar el garaje opcional o la venta por cuotas.")
         return response
 
     property_item = get_property_in_company(db, property_id, get_company_ids(request))

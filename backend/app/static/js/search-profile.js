@@ -288,7 +288,7 @@
     // Campos que cuentan como "datos del perfil" (mismo criterio que
     // _profile_values_present en routes/alerts.py: ni país ni operación)
     var VALUE_NAMES = ['min_price', 'max_price', 'min_bedrooms', 'max_bedrooms', 'min_bathrooms',
-        'elevator', 'garage', 'terrace', 'province', 'min_m2', 'max_m2'];
+        'elevator', 'garage', 'terrace', 'garage_optional', 'installment_sale', 'province', 'min_m2', 'max_m2'];
 
     // --------------------- terrenos, suelos, parcelas y locales (sin dormitorios)
     // (PLAN_PERFIL_TERRENOS_LOCALES.md). `root`: el bloque del macro.

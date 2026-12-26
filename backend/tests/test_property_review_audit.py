@@ -243,6 +243,21 @@ def test_reasons_superficie(built, useful, low, high, expected):
     assert audit.reasons_not_matching(criteria, prop) == []
 
 
+@pytest.mark.parametrize("flag, reason", [
+    ("garage_optional", "Garaje opcional: el perfil lo pide y la propiedad no lo tiene marcado"),
+    ("installment_sale", "Venta por cuotas: el perfil la pide y la propiedad no la tiene marcada"),
+])
+def test_reasons_marcas_manuales(ctx, flag, reason):
+    """PLAN_PERFIL_GARAJE_OPCIONAL_CUOTAS.md, D6: tercera réplica del cruce."""
+    criteria = ctx.alerts["ana"].buyer.search_criteria
+    setattr(criteria, flag, True)
+    assert audit.reasons_not_matching(criteria, ctx.prop) == [reason]
+    assert not buyer_matching.criteria_matches_property(criteria, ctx.prop)
+    setattr(ctx.prop, flag, True)
+    assert audit.reasons_not_matching(criteria, ctx.prop) == []
+    assert buyer_matching.criteria_matches_property(criteria, ctx.prop)
+
+
 # ---------------------------------------------------------------------------
 # explain_alert: mismo orden que candidate_alerts
 # ---------------------------------------------------------------------------

@@ -66,6 +66,13 @@ class BuyerSearchCriteria(Base):
     # como sin terraza, igual que el garaje).
     terrace = Column(Boolean, nullable=True)
 
+    # Marcas manuales de la propiedad (PLAN_PERFIL_GARAJE_OPCIONAL_CUOTAS.md):
+    # NULL = indiferente, True = solo propiedades con la marca. Se cruzan con
+    # `Property.garage_optional` y `Property.installment_sale`, que pone el
+    # admin a mano (no vienen del CRM).
+    garage_optional = Column(Boolean, nullable=True)
+    installment_sale = Column(Boolean, nullable=True)
+
     # Superficie
     min_m2 = Column(Numeric, nullable=True)
     max_m2 = Column(Numeric, nullable=True)

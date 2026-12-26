@@ -193,7 +193,7 @@ class PropertyFlag:
     ALL = (GARAGE_OPTIONAL, INSTALLMENT_SALE)
 
     LABELS = {
-        GARAGE_OPTIONAL: "Garaje",
+        GARAGE_OPTIONAL: "Garaje opcional",
         INSTALLMENT_SALE: "Venta por cuotas",
     }
 
@@ -203,7 +203,7 @@ class PropertyFlag:
     }
 
     BADGES = {
-        GARAGE_OPTIONAL: "Garaje",
+        GARAGE_OPTIONAL: "Garaje opcional",
         INSTALLMENT_SALE: "Cuotas",
     }
 
@@ -580,6 +580,29 @@ class TerracePreference:
     @classmethod
     def choices(cls) -> tuple[tuple[str, str], ...]:
         return ((cls.ANY, "Indiferente"), (cls.YES, "Con terraza"))
+
+
+class FlagPreference:
+    """Marcas manuales de la propiedad en el perfil del comprador (PLAN_PERFIL_GARAJE_OPCIONAL_CUOTAS.md, D3).
+
+    Valores de los selects «Garaje opcional» y «Venta por cuotas» (opcionales,
+    "Indiferente" por defecto; sin opción "sin"). Una sola clase para todas las
+    marcas de `PropertyFlag`: la columna de `buyer_search_criteria` se llama
+    igual que la de `properties` y es NULL (indiferente) o True
+    (`buyer_matching.parse_flag` y `flag_value` traducen).
+    """
+    ANY = ""
+    YES = "yes"
+
+    @classmethod
+    def choices(cls, flag: str) -> tuple[tuple[str, str], ...]:
+        """Opciones del select de una marca: «Indiferente» / «Requerido».
+
+        Texto corto para que no se corte en el select a 375 px; la etiqueta de
+        encima ya dice qué marca es (`PropertyFlag.LABELS[flag]`).
+        """
+        PropertyFlag.LABELS[flag]  # la marca debe existir
+        return ((cls.ANY, "Indiferente"), (cls.YES, "Requerido"))
 
 
 class PropertyTypeGroup:
