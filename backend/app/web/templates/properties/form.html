@@ -447,6 +447,20 @@
                                 </div>
 
                                 <div>
+                                    <label for="m2_parcela" class="block mb-2 text-sm font-medium text-gray-700">
+                                        M2 parcela
+                                    </label>
+                                    <input
+                                        type="number"
+                                        name="m2_parcela"
+                                        step="0.01"
+                                        min="0"
+                                        class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
+                                        id="m2_parcela"
+                                    >
+                                </div>
+
+                                <div>
                                     <label for="planta" class="block mb-2 text-sm font-medium text-gray-700">
                                         Planta
                                     </label>
@@ -857,6 +871,7 @@ const PROPERTY_FIELDS = [
     "pais",
     "m2_utiles",
     "m2_construidos",
+    "m2_parcela",
     "planta",
     "num_dormitorios",
     "num_banos_aseos",

@@ -323,7 +323,7 @@
                             value=((c.max_m2 | int) if m2_shown and c and c.max_m2 is not none else ""),
                             placeholder="–", attrs=m2_attrs, id=prefix ~ "MaxM2") }}
             </div>
-            <p class="text-xs text-gray-500 mt-1">Superficie construida o, si falta, útil</p>
+            <p class="text-xs text-gray-500 mt-1">Superficie construida; si falta, útil; si falta, parcela</p>
             <p id="{{ prefix }}M2Error" class="hidden text-xs text-red-600 mt-1" role="alert">El mínimo de m² no puede ser mayor que el máximo</p>
         </div>
     </div>

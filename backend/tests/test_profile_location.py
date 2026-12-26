@@ -721,7 +721,7 @@ def test_formulario_tipos_sin_dormitorios_perfil_de_local(env):
     min_m2, max_m2 = _input_tag(html, "spMinM2"), _input_tag(html, "spMaxM2")
     assert 'name="min_m2" value="100"' in min_m2 and 'inputmode="numeric" disabled' not in min_m2
     assert 'name="max_m2" value="500"' in max_m2
-    assert "Superficie construida o, si falta, útil" in html
+    assert "Superficie construida; si falta, útil; si falta, parcela" in html
     assert "El mínimo de m² no puede ser mayor que el máximo" in html
     bedrooms = html.split('id="spBedrooms"')[1].split("</fieldset>")[0]
     assert 'class="text-red-500 hidden" aria-hidden="true" data-profile-mark>*</span>' in bedrooms

@@ -35,6 +35,7 @@ LIMITED_TEXT_FIELDS = {
 DECIMAL_FIELDS = {
     "m2_utiles": "M2 útiles",
     "m2_construidos": "M2 construidos",
+    "m2_parcela": "M2 parcela",
 }
 
 # Contadores almacenados como SMALLINT

@@ -55,11 +55,13 @@ PLAN_PERFIL_OBLIGATORIO.md también las creadas con referencia):
 - Superficie (PLAN_PERFIL_TERRENOS_LOCALES.md, D3/D4): `min_m2` / `max_m2`
   son opcionales y solo se guardan si algún tipo marcado es del grupo sin
   dormitorios (`m2_applies`; si no, quedan NULL y no filtran). Filtran contra
-  la superficie de la propiedad = `m2_construidos` o, si es NULL,
-  `m2_utiles` (`property_surface`); sin ninguna de las dos la propiedad no
-  cumple. Las tres copias del cruce y el resumen leen los m² con
-  `profile_m2`, que los ignora si el perfil no tiene ningún tipo del grupo
-  (m² antiguos guardados en perfiles de Piso). Mín. > máx. → `m2_range_error`.
+  la superficie de la propiedad = la primera informada de `m2_construidos`,
+  `m2_utiles` y `m2_parcela` (`property_surface`); un 0 cuenta como sin dato
+  (el CRM lo pone cuando no la informa, PLAN_M2_PARCELA_ETL.md D2.5). Sin
+  ninguna de las tres la propiedad no cumple. Las tres copias del cruce y el
+  resumen leen los m² con `profile_m2`, que los ignora si el perfil no tiene
+  ningún tipo del grupo (m² antiguos guardados en perfiles de Piso). Mín. >
+  máx. → `m2_range_error`.
 - `apply_profile`: vuelca los campos del formulario del perfil en el
   `BuyerSearchCriteria` (mismo parseo para la ficha y para la alerta),
   también los m² (D3).
@@ -451,11 +453,16 @@ def _matching_filters(query, criteria: BuyerSearchCriteria, company_id: Optional
         query = query.filter(Property.num_dormitorios >= criteria.min_bedrooms)
     if criteria.max_bedrooms is not None:
         query = query.filter(Property.num_dormitorios <= criteria.max_bedrooms)
-    # Superficie (PLAN_PERFIL_TERRENOS_LOCALES.md, D4): construidos o, si
-    # faltan, útiles; sin ninguno de los dos la propiedad no cumple (NULL).
-    # Solo con algún tipo del grupo sin dormitorios (`profile_m2`, D3)
+    # Superficie (PLAN_PERFIL_TERRENOS_LOCALES.md, D4; PLAN_M2_PARCELA_ETL.md,
+    # D2.5): construidos, si faltan útiles y, si faltan, parcela; 0 = sin dato.
+    # Sin ninguna de las tres la propiedad no cumple (NULL). Solo con
+    # algún tipo del grupo sin dormitorios (`profile_m2`, D3)
     min_m2, max_m2 = profile_m2(criteria)
-    surface = func.coalesce(Property.m2_construidos, Property.m2_utiles)
+    surface = func.coalesce(
+        func.nullif(Property.m2_construidos, 0),
+        func.nullif(Property.m2_utiles, 0),
+        func.nullif(Property.m2_parcela, 0),
+    )
     if min_m2 is not None:
         query = query.filter(surface >= min_m2)
     if max_m2 is not None:
@@ -493,8 +500,9 @@ def _matching_filters(query, criteria: BuyerSearchCriteria, company_id: Optional
 # base de datos y lo detecta. Las comparaciones con NULL siguen a SQL: un dato
 # vacío de la propiedad nunca cumple un filtro (salvo «sin ascensor»).
 # Desde PLAN_PERFIL_TERRENOS_LOCALES.md (D4) hay una condición más en las dos:
-# la superficie (`coalesce(m2_construidos, m2_utiles)` ↔ `property_surface`)
-# contra `min_m2` / `max_m2`.
+# la superficie contra `min_m2` / `max_m2`: la primera de construidos, útiles y
+# parcela que no sea NULL ni 0 (PLAN_M2_PARCELA_ETL.md, D2.5; `coalesce` de
+# `nullif(…, 0)` ↔ `property_surface`).
 
 def _sql_trim(value) -> str:
     """`trim()` de PostgreSQL: solo quita espacios (no tabuladores ni saltos)."""
@@ -529,12 +537,15 @@ def _at_most(value, maximum) -> bool:
 
 
 def property_surface(prop):
-    """Superficie de la propiedad para el perfil: construidos o, si es None, útiles (PLAN_PERFIL_TERRENOS_LOCALES.md, D4).
+    """Superficie de la propiedad para el perfil: construidos, si faltan útiles y, si faltan, parcela.
 
-    Réplica de `coalesce(m2_construidos, m2_utiles)` de `_matching_filters`;
-    la usa también `property_review_audit_service` (motivos). None si no hay ninguna.
+    Un 0 cuenta como sin dato (PLAN_M2_PARCELA_ETL.md, D2.5). Réplica de
+    `coalesce(nullif(m2_construidos, 0), nullif(m2_utiles, 0), nullif(m2_parcela, 0))`
+    de `_matching_filters`; la usa también `property_review_audit_service`
+    (motivos). None si no hay ninguna.
     """
-    return prop.m2_construidos if prop.m2_construidos is not None else prop.m2_utiles
+    # `or` salta tanto None como 0; el último `or None` evita devolver un 0
+    return prop.m2_construidos or prop.m2_utiles or prop.m2_parcela or None
 
 
 def criteria_matches_property(criteria: BuyerSearchCriteria, prop) -> bool:
@@ -545,11 +556,11 @@ def criteria_matches_property(criteria: BuyerSearchCriteria, prop) -> bool:
     España, provincia por el prefijo del CP recortado, poblaciones y zonas por
     igualdad exacta, lista vacía = todas), tipos (`profile_types`, también el
     `property_type` antiguo), operación, precio, dormitorios, superficie
-    (`property_surface`: construidos o útiles; sin dato no cumple,
-    PLAN_PERFIL_TERRENOS_LOCALES.md D4), baños, ascensor (NULL = sin), garaje
-    (sin dato = sin garaje), terraza (sin dato = sin terraza) y las marcas
-    manuales «Garaje opcional» y «Venta por cuotas» (vacía = sin marcar,
-    PLAN_PERFIL_GARAJE_OPCIONAL_CUOTAS.md D6).
+    (`property_surface`: construidos, útiles o parcela, 0 = sin dato; sin
+    ninguna no cumple, PLAN_M2_PARCELA_ETL.md D2.5), baños, ascensor (NULL =
+    sin), garaje (sin dato = sin garaje), terraza (sin dato = sin terraza) y
+    las marcas manuales «Garaje opcional» y «Venta por cuotas» (vacía = sin
+    marcar, PLAN_PERFIL_GARAJE_OPCIONAL_CUOTAS.md D6).
     """
     if criteria is None or prop is None:
         return False

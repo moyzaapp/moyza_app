@@ -380,7 +380,8 @@ Detalle Propiedad
 
 {% for value, label in [
     (property.m2_utiles, "m² útiles"),
-    (property.m2_construidos, "m² construidos")
+    (property.m2_construidos, "m² construidos"),
+    (property.m2_parcela, "m² parcela")
 ] %}
     {% if value %}
         {# Se muestran decimales solo cuando los hay: 85,5 m² pero 100 m² #}

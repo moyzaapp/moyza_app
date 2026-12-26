@@ -27,7 +27,7 @@ def _prop(**overrides):
     data = dict(status="Activa", agent_id=1, pais=None, cod_postal="23001", city="Jaén", zona="Centro",
                 property_type="Piso", business_type="Venta", price=120000, num_dormitorios=3,
                 num_banos_aseos=2, num_ascensores=1, num_garaje_aparcam=0, num_terrazas=0,
-                m2_construidos=None, m2_utiles=None, garage_optional=False, installment_sale=False)
+                m2_construidos=None, m2_utiles=None, m2_parcela=None, garage_optional=False, installment_sale=False)
     data.update(overrides)
     return SimpleNamespace(**data)
 
@@ -237,6 +237,11 @@ _CROSS_PROPERTIES = [
     dict(property_type="Local", num_dormitorios=None, price=150000, m2_construidos=None, m2_utiles=None),
     dict(property_type="Terreno", num_dormitorios=None, price=60000, m2_construidos=1000, m2_utiles=None),
     dict(property_type="Piso", m2_construidos=80, m2_utiles=70),
+    # Parcela y ceros del CRM (PLAN_M2_PARCELA_ETL.md, D2.5): 0 = sin dato
+    dict(property_type="Terreno", num_dormitorios=None, price=60000, m2_construidos=0, m2_utiles=0, m2_parcela=900),
+    dict(property_type="Terreno", num_dormitorios=None, price=60000, m2_construidos=0, m2_utiles=450, m2_parcela=9000),
+    dict(property_type="Terreno", num_dormitorios=None, price=60000, m2_construidos=0, m2_utiles=0, m2_parcela=0),
+    dict(property_type="Local", num_dormitorios=None, price=60000, m2_construidos=0, m2_utiles=None, m2_parcela=None),
     # Marcas manuales (PLAN_PERFIL_GARAJE_OPCIONAL_CUOTAS.md)
     dict(garage_optional=True),
     dict(installment_sale=True),

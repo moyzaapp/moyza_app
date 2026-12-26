@@ -101,6 +101,10 @@ class Property(Base):
 
     m2_construidos = Column(Numeric(10, 2), nullable=True)
 
+    # Superficie de la parcela según el CRM (PLAN_M2_PARCELA_ETL.md); 0 = no aplica.
+    # En terrenos y solares suele ser la única informada
+    m2_parcela = Column(Numeric(10, 2), nullable=True)
+
     planta = Column(String, nullable=True)
 
     num_dormitorios = Column(SmallInteger, nullable=True)

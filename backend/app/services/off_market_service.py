@@ -109,6 +109,8 @@ FIELD_LABELS = {
     "situacion": "Situación",
     "m2_utiles": "M2 útiles",
     "m2_construidos": "M2 construidos",
+    # Solo la etiqueta: el formulario off-market no la pide (PLAN_M2_PARCELA_ETL.md, D2.2)
+    "m2_parcela": "M2 parcela",
     "planta": "Planta",
     "num_dormitorios": "Dormitorios",
     "num_banos_aseos": "Baños y aseos",
