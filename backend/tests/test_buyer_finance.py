@@ -344,7 +344,8 @@ def test_ruta_antigua_de_compradores(env):
     from app.web.routes.alerts import save_search_criteria
     form = PROFILE | {"business_type": "Venta"} | FINANCE_FORM
     fields = {k: form.get(k) for k in ("property_type", "business_type", "min_price", "max_price", "min_bedrooms",
-                                       "max_bedrooms", "min_bathrooms", "elevator", "garage", "terrace", "notes")}
+                                       "max_bedrooms", "min_bathrooms", "elevator", "garage", "terrace",
+                                       "garage_optional", "installment_sale", "notes")}
     request = _request(env, env.admin, f"/buyers/{env.buyer.id}/search-criteria", "POST", form=form)
     response = asyncio.run(save_search_criteria(env.buyer.id, request, agent_id=env.agents["ana"].id,
                                                 db=env.db, **fields))

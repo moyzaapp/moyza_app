@@ -163,10 +163,12 @@
                 </td>
 
                 <td class="px-3 sm:px-6 py-3 sm:py-4 text-sm text-gray-600 whitespace-nowrap">
-                    {% if property.m2_construidos is not none %}{{ property.m2_construidos|int }} m²{% endif %}
+                    {# Superficie: construidos o, si faltan o son 0 (terrenos), la parcela (PLAN_M2_PARCELA_ETL.md) #}
+                    {% set m2 = property.m2_construidos if property.m2_construidos else property.m2_parcela %}
+                    {% if m2 is not none %}{{ m2|int }} m²{% endif %}
                     {% if property.num_dormitorios is not none %} · {{ property.num_dormitorios }} hab{% endif %}
                     {% if property.num_banos_aseos is not none %} · {{ property.num_banos_aseos }} baños{% endif %}
-                    {% if property.m2_construidos is none and property.num_dormitorios is none and property.num_banos_aseos is none %}-{% endif %}
+                    {% if m2 is none and property.num_dormitorios is none and property.num_banos_aseos is none %}-{% endif %}
                 </td>
 
                 <td class="px-3 sm:px-6 py-3 sm:py-4">

@@ -54,7 +54,9 @@ class BuyerSearchCriteria(Base):
     min_bathrooms = Column(SmallInteger, nullable=True)
 
     # Ascensor (PLAN_PERFIL_ZONAS.md, fase C): NULL = indiferente, True = con
-    # ascensor, False = sin ascensor. Se cruza con `Property.num_ascensores`.
+    # ascensor, False = sin ascensor. Se cruza con `Property.num_ascensores`, solo
+    # en viviendas en altura (`PropertyTypeGroup.with_elevator`); casas, chalets…
+    # lo cumplen siempre (PLAN_PERFIL_FILTROS_POR_TIPO.md, D3).
     elevator = Column(Boolean, nullable=True)
 
     # Garaje: NULL = indiferente, True = con garaje. Se cruza con
@@ -65,6 +67,13 @@ class BuyerSearchCriteria(Base):
     # con terraza. Se cruza con `Property.num_terrazas` (>= 1; vacío o 0 cuenta
     # como sin terraza, igual que el garaje).
     terrace = Column(Boolean, nullable=True)
+
+    # Marcas manuales de la propiedad (PLAN_PERFIL_GARAJE_OPCIONAL_CUOTAS.md):
+    # NULL = indiferente, True = solo propiedades con la marca. Se cruzan con
+    # `Property.garage_optional` y `Property.installment_sale`, que pone el
+    # admin a mano (no vienen del CRM).
+    garage_optional = Column(Boolean, nullable=True)
+    installment_sale = Column(Boolean, nullable=True)
 
     # Superficie
     min_m2 = Column(Numeric, nullable=True)

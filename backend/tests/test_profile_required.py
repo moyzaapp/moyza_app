@@ -582,7 +582,7 @@ def test_listado_chip_sin_perfil_solo_admin(env):
 
 
 # ---------------------------------------------------------------------------
-# Terrenos, suelos, parcelas y locales: sin dormitorios, precio mín. o máx.
+# Tipos sin dormitorios (terrenos, locales, garajes…): sin ese dato, precio mín. o máx.
 # y m² opcionales (PLAN_PERFIL_TERRENOS_LOCALES.md, D2, D3 y D8)
 # ---------------------------------------------------------------------------
 
@@ -702,7 +702,8 @@ def _save_buyer_profile_m2(env, form):
     from app.web.routes.alerts import save_search_criteria
     fields = {k: form.get(k) for k in ("agent_id", "property_type", "business_type", "min_price", "max_price",
                                        "min_bedrooms", "max_bedrooms", "min_m2", "max_m2", "min_bathrooms",
-                                       "elevator", "garage", "terrace", "notes")}
+                                       "elevator", "garage", "terrace",
+                                       "garage_optional", "installment_sale", "notes")}
     request = _request(env, env.admin, f"/buyers/{env.buyer.id}/search-criteria", "POST", form=form)
     return asyncio.run(save_search_criteria(env.buyer.id, request, db=env.db, **fields))
 

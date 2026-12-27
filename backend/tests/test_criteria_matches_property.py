@@ -27,7 +27,7 @@ def _prop(**overrides):
     data = dict(status="Activa", agent_id=1, pais=None, cod_postal="23001", city="Jaén", zona="Centro",
                 property_type="Piso", business_type="Venta", price=120000, num_dormitorios=3,
                 num_banos_aseos=2, num_ascensores=1, num_garaje_aparcam=0, num_terrazas=0,
-                m2_construidos=None, m2_utiles=None)
+                m2_construidos=None, m2_utiles=None, m2_parcela=None, garage_optional=False, installment_sale=False)
     data.update(overrides)
     return SimpleNamespace(**data)
 
@@ -144,6 +144,18 @@ def test_ascensor_si_no_indiferente(elevator, lifts, expected):
     assert _match(_criteria(elevator=elevator), num_ascensores=lifts) is expected
 
 
+@pytest.mark.parametrize("kind, evaluated", [
+    ("Piso", True), ("Atico", True), ("Ático", True), ("Duplex", True), ("Planta Baja", True), ("Habitación", True),
+    ("Casa", False), ("Chalet", False), ("Edificio", False), ("Solar", False), ("Garaje", False), (None, False),
+])
+def test_ascensor_solo_en_viviendas_en_altura(kind, evaluated):
+    """PLAN_PERFIL_FILTROS_POR_TIPO.md, D3: en los demás tipos el ascensor se cumple siempre."""
+    for elevator, lifts in ((True, 0), (True, None), (False, 1)):
+        assert _match(_criteria(elevator=elevator), property_type=kind, num_ascensores=lifts) is not evaluated
+    for elevator, lifts in ((True, 1), (False, 0), (False, None)):
+        assert _match(_criteria(elevator=elevator), property_type=kind, num_ascensores=lifts)
+
+
 @pytest.mark.parametrize("garage, places, expected", [
     (None, None, True), (True, 1, True), (True, 0, False), (True, None, False), (False, None, True),
 ])
@@ -157,6 +169,19 @@ def test_garaje(garage, places, expected):
 def test_terraza(terrace, terraces, expected):
     """PLAN_PERFIL_DORMITORIOS_TERRAZA.md: sin dato o 0 = sin terraza."""
     assert _match(_criteria(terrace=terrace), num_terrazas=terraces) is expected
+
+
+@pytest.mark.parametrize("flag", ["garage_optional", "installment_sale"])
+@pytest.mark.parametrize("wanted, marked, expected", [
+    (None, None, True), (None, False, True), (None, True, True),
+    (True, True, True), (True, False, False), (True, None, False),
+])
+def test_marcas_manuales(flag, wanted, marked, expected):
+    """PLAN_PERFIL_GARAJE_OPCIONAL_CUOTAS.md, D6: sin marcar (o vacía) = no la tiene."""
+    assert _match(_criteria(**{flag: wanted}), **{flag: marked}) is expected
+    # Cada filtro mira solo su marca
+    other = "installment_sale" if flag == "garage_optional" else "garage_optional"
+    assert _match(_criteria(**{flag: wanted}), **{flag: marked, other: True}) is expected
 
 
 @pytest.mark.parametrize("low, high, built, useful, expected", [
@@ -224,6 +249,19 @@ _CROSS_PROPERTIES = [
     dict(property_type="Local", num_dormitorios=None, price=150000, m2_construidos=None, m2_utiles=None),
     dict(property_type="Terreno", num_dormitorios=None, price=60000, m2_construidos=1000, m2_utiles=None),
     dict(property_type="Piso", m2_construidos=80, m2_utiles=70),
+    # Parcela y ceros del CRM (PLAN_M2_PARCELA_ETL.md, D2.5): 0 = sin dato
+    dict(property_type="Terreno", num_dormitorios=None, price=60000, m2_construidos=0, m2_utiles=0, m2_parcela=900),
+    dict(property_type="Terreno", num_dormitorios=None, price=60000, m2_construidos=0, m2_utiles=450, m2_parcela=9000),
+    dict(property_type="Terreno", num_dormitorios=None, price=60000, m2_construidos=0, m2_utiles=0, m2_parcela=0),
+    dict(property_type="Local", num_dormitorios=None, price=60000, m2_construidos=0, m2_utiles=None, m2_parcela=None),
+    # Ascensor por tipo (PLAN_PERFIL_FILTROS_POR_TIPO.md, D3), con y sin acentos
+    *(dict(property_type=kind, num_ascensores=lifts)
+      for kind in ("Atico", "Ático", "DÚPLEX", "Planta Baja", "Habitación", "Chalet", "Casa", "Garaje", None)
+      for lifts in (None, 0, 1)),
+    # Marcas manuales (PLAN_PERFIL_GARAJE_OPCIONAL_CUOTAS.md)
+    dict(garage_optional=True),
+    dict(installment_sale=True),
+    dict(garage_optional=True, installment_sale=True, num_garaje_aparcam=1),
 ]
 
 _CROSS_CRITERIA = [
@@ -241,6 +279,8 @@ _CROSS_CRITERIA = [
     dict(business_type="Venta", min_price=100000, max_price=130000),
     dict(elevator=True),
     dict(elevator=False),
+    dict(property_types=["Piso", "Casa"], elevator=True),
+    dict(property_types=["Piso", "Casa"], elevator=False),
     dict(garage=True, elevator=True, max_bedrooms=0),
     dict(min_bedrooms=1, max_bedrooms=3, min_bathrooms=2, elevator=False),
     dict(terrace=True),
@@ -250,6 +290,9 @@ _CROSS_CRITERIA = [
     dict(property_types=["Local", "Terreno"], min_m2=400, max_m2=1000, min_price=50000),
     dict(property_types=["Piso", "Local"], min_m2=75),
     dict(property_types=["Piso"], min_m2=500),           # m² sin tipo del grupo: no filtran
+    dict(garage_optional=True),
+    dict(installment_sale=True),
+    dict(garage_optional=True, installment_sale=True, property_types=["Piso"], garage=True),
 ]
 
 

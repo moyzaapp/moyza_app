@@ -135,11 +135,8 @@
         {% elif step == "profile" and profile_shown %}
         <form method="POST" action="/alerts/{{ alert.id }}/search-profile" data-once data-loading-text="Guardando…">
             <div class="mb-5 space-y-1">
-                {% if profile_required %}
-                <p class="text-sm font-medium text-gray-900">Datos mínimos: tipo, precio máximo, dormitorios, población y zona (si la población tiene zonas); para {{ PropertyTypeGroup.NO_BEDROOMS_TEXT }}: tipo, precio (mín. o máx.), población y zona</p>
-                {% else %}
+                {% if not profile_required %}
                 <p class="text-sm font-medium text-gray-900">Opcional{{ optional_where }}: si lo registras verás propiedades sugeridas</p>
-                <p class="text-sm text-gray-500">Si lo rellenas, incluye tipo, precio máximo, dormitorios, población y zona (si la población tiene zonas); para {{ PropertyTypeGroup.NO_BEDROOMS_TEXT }}: tipo, precio (mín. o máx.), población y zona.</p>
                 {% endif %}
                 <p class="text-sm text-gray-500">
                     Pregúntale qué busca{% if criteria %}; sale su perfil guardado, cámbialo si hace falta{% endif %}.
@@ -148,10 +145,15 @@
             </div>
             {# Mínimos según la operación elegida (si la cambia a una que lo exige, pasa a
                obligatorio) y, si es opcional, en cuanto rellena algún dato #}
+            {% if profile_required %}
+            {% set min_help = "Datos mínimos: tipo, precio máximo, dormitorios, población y zona (si la población tiene zonas); para " ~ PropertyTypeGroup.NO_BEDROOMS_TEXT ~ ": tipo, precio (mín. o máx.), población y zona" %}
+            {% else %}
+            {% set min_help = "Si lo rellenas, incluye tipo, precio máximo, dormitorios, población y zona (si la población tiene zonas); para " ~ PropertyTypeGroup.NO_BEDROOMS_TEXT ~ ": tipo, precio (mín. o máx.), población y zona." %}
+            {% endif %}
             {{ search_profile_fields(criteria, location, property_types,
                                      alert_operation=(alert.business_type or ""), prefix="sp",
                                      required_operations=profile_required_operations, minimums_if_filled=True,
-                                     finance=(alert.buyer.finance if alert.buyer else none)) }}
+                                     finance=(alert.buyer.finance if alert.buyer else none), min_help=min_help) }}
             <div class="mt-6 flex justify-end">
                 {{ ui.button("Guardar perfil y ver propiedades", "primary", type="submit", full_mobile=True) }}
             </div>

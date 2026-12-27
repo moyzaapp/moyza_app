@@ -222,8 +222,8 @@ def test_reasons_dato_vacio_de_la_propiedad(ctx):
 @pytest.mark.parametrize("built, useful, low, high, expected", [
     (300, None, 500, None, ["Superficie: 300 m² por debajo del mínimo 500 m²"]),
     (None, 1200, None, 1000, ["Superficie: 1.200 m² supera el máximo 1.000 m²"]),
-    (None, None, 500, 1000, ["Superficie: sin dato (ni construidos ni útiles) por debajo del mínimo 500 m²",
-                             "Superficie: sin dato (ni construidos ni útiles) supera el máximo 1.000 m²"]),
+    (None, None, 500, 1000, ["Superficie: sin dato (ni construidos, ni útiles, ni parcela) por debajo del mínimo 500 m²",
+                             "Superficie: sin dato (ni construidos, ni útiles, ni parcela) supera el máximo 1.000 m²"]),
     (750, 100, 500, 1000, []),          # construidos manda sobre útiles
     (None, 750, 500, 1000, []),         # sin construidos, útiles
 ])
@@ -233,7 +233,7 @@ def test_reasons_superficie(built, useful, low, high, expected):
     prop = SimpleNamespace(status="Activa", agent_id=1, pais=None, cod_postal="23001", city="Jaén", zona=None,
                            property_type="Local", business_type="Venta", price=100000, num_dormitorios=None,
                            num_banos_aseos=1, num_ascensores=1, num_garaje_aparcam=0, num_terrazas=None,
-                           m2_construidos=built, m2_utiles=useful)
+                           m2_construidos=built, m2_utiles=useful, m2_parcela=None)
     criteria = BuyerSearchCriteria(property_types=["Local"], min_m2=low, max_m2=high)
     assert audit.reasons_not_matching(criteria, prop) == expected
     assert (not expected) == buyer_matching.criteria_matches_property(criteria, prop)
@@ -241,6 +241,38 @@ def test_reasons_superficie(built, useful, low, high, expected):
     criteria.property_types = ["Piso"]
     prop.property_type = "Piso"
     assert audit.reasons_not_matching(criteria, prop) == []
+
+
+@pytest.mark.parametrize("kind, elevator, lifts, expected", [
+    ("Piso", True, 0, ["Ascensor: el perfil lo pide y el piso tiene 0"]),
+    ("Atico", True, None, ["Ascensor: el perfil lo pide y el piso tiene sin dato"]),
+    ("Piso", False, 2, ["Ascensor: el perfil lo descarta y el piso tiene 2"]),
+    ("Piso", True, 1, []), ("Piso", False, None, []), ("Piso", None, 0, []),
+    ("Casa", True, 0, []), ("Chalet", True, None, []), ("Casa", False, 1, []), (None, True, 0, []),
+])
+def test_reasons_ascensor_solo_en_viviendas_en_altura(kind, elevator, lifts, expected):
+    """PLAN_PERFIL_FILTROS_POR_TIPO.md, D3: tercera réplica del cruce (sin base de datos)."""
+    from app.models.buyer_search_criteria import BuyerSearchCriteria
+    prop = SimpleNamespace(status="Activa", agent_id=1, property_type=kind, business_type="Venta",
+                           num_ascensores=lifts)
+    criteria = BuyerSearchCriteria(elevator=elevator)
+    assert audit.reasons_not_matching(criteria, prop) == expected
+    assert (not expected) == buyer_matching.criteria_matches_property(criteria, prop)
+
+
+@pytest.mark.parametrize("flag, reason", [
+    ("garage_optional", "Garaje opcional: el perfil lo pide y la propiedad no lo tiene marcado"),
+    ("installment_sale", "Venta por cuotas: el perfil la pide y la propiedad no la tiene marcada"),
+])
+def test_reasons_marcas_manuales(ctx, flag, reason):
+    """PLAN_PERFIL_GARAJE_OPCIONAL_CUOTAS.md, D6: tercera réplica del cruce."""
+    criteria = ctx.alerts["ana"].buyer.search_criteria
+    setattr(criteria, flag, True)
+    assert audit.reasons_not_matching(criteria, ctx.prop) == [reason]
+    assert not buyer_matching.criteria_matches_property(criteria, ctx.prop)
+    setattr(ctx.prop, flag, True)
+    assert audit.reasons_not_matching(criteria, ctx.prop) == []
+    assert buyer_matching.criteria_matches_property(criteria, ctx.prop)
 
 
 # ---------------------------------------------------------------------------

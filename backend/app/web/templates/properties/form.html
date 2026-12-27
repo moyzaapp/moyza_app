@@ -71,7 +71,7 @@
                                     class="mt-1 w-5 h-5 text-blue-600 rounded focus:ring-2 focus:ring-blue-200"
                                 >
                                 <div class="flex-1">
-                                    <span class="font-medium text-gray-800">Garaje</span>
+                                    <span class="font-medium text-gray-800">Garaje opcional</span>
                                     <p id="garage_optional_help" class="text-sm text-gray-500 mt-1">El CRM no tiene este dato; el ETL no lo toca</p>
                                 </div>
                             </label>
@@ -443,6 +443,20 @@
                                         min="0"
                                         class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
                                         id="m2_construidos"
+                                    >
+                                </div>
+
+                                <div>
+                                    <label for="m2_parcela" class="block mb-2 text-sm font-medium text-gray-700">
+                                        M2 parcela
+                                    </label>
+                                    <input
+                                        type="number"
+                                        name="m2_parcela"
+                                        step="0.01"
+                                        min="0"
+                                        class="w-full border border-gray-300 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-200 transition-all"
+                                        id="m2_parcela"
                                     >
                                 </div>
 
@@ -857,6 +871,7 @@ const PROPERTY_FIELDS = [
     "pais",
     "m2_utiles",
     "m2_construidos",
+    "m2_parcela",
     "planta",
     "num_dormitorios",
     "num_banos_aseos",

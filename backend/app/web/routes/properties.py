@@ -98,6 +98,7 @@ _FIELD_LABELS = {
     "moneda": "Moneda",
     "m2_utiles": "M2 útiles",
     "m2_construidos": "M2 construidos",
+    "m2_parcela": "M2 parcela",
     "num_dormitorios": "Dormitorios",
     "num_banos_aseos": "Baños y aseos",
     "num_salones": "Salones",
@@ -276,6 +277,8 @@ def _readonly_property_rows(query, search: str, include_address: bool = True) ->
             Property.status,
             Property.m2_utiles,
             Property.m2_construidos,
+            # Terrenos: la parcela cuando no hay construidos (PLAN_M2_PARCELA_ETL.md)
+            Property.m2_parcela,
             Property.num_dormitorios,
             Property.num_banos_aseos,
             Agent.name.label("agent_name"),
@@ -1311,7 +1314,7 @@ async def update_property_flags(
     installment_sale: bool = Form(False),
     db: Session = Depends(get_db),
 ):
-    """Bloque «Marcas» del detalle: «Garaje» y «Venta por cuotas».
+    """Bloque «Marcas» del detalle: «Garaje opcional» y «Venta por cuotas».
 
     Solo el admin, sobre una propiedad de la empresa activa (del CRM u
     Off-Market). Cada marca que cambia se apunta en el historial con «Sí» /
@@ -1321,7 +1324,7 @@ async def update_property_flags(
     detail_url = f"/properties/{property_id}"
     if not is_admin(request.state.user):
         response = RedirectResponse(url=detail_url, status_code=303)
-        set_flash(response, "error", "Solo el administrador puede marcar el garaje o la venta por cuotas.")
+        set_flash(response, "error", "Solo el administrador puede marcar el garaje opcional o la venta por cuotas.")
         return response
 
     property_item = get_property_in_company(db, property_id, get_company_ids(request))

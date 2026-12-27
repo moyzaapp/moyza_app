@@ -37,6 +37,7 @@ from app.core.config import settings
 from app.core.constants import AlertStatus
 from app.core.constants import PropertyReviewStatus as S
 from app.core.constants import PropertyStatus
+from app.core.constants import PropertyTypeGroup
 from app.models.buyer import Buyer
 from app.models.notification import Notification
 from app.models.property import Property
@@ -105,7 +106,8 @@ def reasons_not_matching(criteria, prop) -> list:
 
     Mismo orden y mismas comparaciones que `buyer_matching.criteria_matches_property`.
     Un dato vacío de la propiedad nunca cumple un filtro (salvo «sin ascensor»),
-    y se dice explícitamente porque es la causa más fácil de pasar por alto.
+    y se dice explícitamente porque es la causa más fácil de pasar por alto. El
+    ascensor solo se evalúa en viviendas en altura (PLAN_PERFIL_FILTROS_POR_TIPO.md, D3).
     """
     reasons = []
     if criteria is None:
@@ -157,28 +159,36 @@ def reasons_not_matching(criteria, prop) -> list:
         reasons.append(f"Dormitorios: {_num(prop.num_dormitorios)} y el perfil pide al menos {criteria.min_bedrooms}")
     if criteria.max_bedrooms is not None and not buyer_matching._at_most(prop.num_dormitorios, criteria.max_bedrooms):
         reasons.append(f"Dormitorios: {_num(prop.num_dormitorios)} y el perfil pide como máximo {criteria.max_bedrooms}")
-    # Superficie (PLAN_PERFIL_TERRENOS_LOCALES.md, D4): construidos o, si
-    # faltan, útiles (`buyer_matching.property_surface`); sin dato no cumple.
-    # Solo cuentan con algún tipo del grupo sin dormitorios (`profile_m2`, D3)
+    # Superficie (PLAN_PERFIL_TERRENOS_LOCALES.md, D4; PLAN_M2_PARCELA_ETL.md,
+    # D2.5): construidos, útiles o parcela, la primera que no sea NULL ni 0
+    # (`buyer_matching.property_surface`); sin dato no cumple. Solo cuentan
+    # con algún tipo del grupo sin dormitorios (`profile_m2`, D3)
     min_m2, max_m2 = buyer_matching.profile_m2(criteria)
     if min_m2 is not None or max_m2 is not None:
         surface = buyer_matching.property_surface(prop)
         surface_text = (buyer_matching.format_m2(surface) if surface is not None
-                        else "sin dato (ni construidos ni útiles)")
+                        else "sin dato (ni construidos, ni útiles, ni parcela)")
         if min_m2 is not None and not buyer_matching._at_least(surface, min_m2):
             reasons.append(f"Superficie: {surface_text} por debajo del mínimo {buyer_matching.format_m2(min_m2)}")
         if max_m2 is not None and not buyer_matching._at_most(surface, max_m2):
             reasons.append(f"Superficie: {surface_text} supera el máximo {buyer_matching.format_m2(max_m2)}")
     if criteria.min_bathrooms is not None and not buyer_matching._at_least(prop.num_banos_aseos, criteria.min_bathrooms):
         reasons.append(f"Baños: {_num(prop.num_banos_aseos)} y el perfil pide al menos {criteria.min_bathrooms}")
-    if criteria.elevator is True and not buyer_matching._at_least(prop.num_ascensores, 1):
-        reasons.append(f"Ascensor: el perfil lo pide y la propiedad tiene {_num(prop.num_ascensores)}")
-    if criteria.elevator is False and not (prop.num_ascensores is None or prop.num_ascensores == 0):
-        reasons.append(f"Ascensor: el perfil lo descarta y la propiedad tiene {prop.num_ascensores}")
+    # Ascensor: solo en viviendas en altura; en casas, chalets… no hay motivo que dar
+    if criteria.elevator is not None and PropertyTypeGroup.with_elevator(prop.property_type):
+        if criteria.elevator and not buyer_matching._at_least(prop.num_ascensores, 1):
+            reasons.append(f"Ascensor: el perfil lo pide y el piso tiene {_num(prop.num_ascensores)}")
+        if not criteria.elevator and not (prop.num_ascensores is None or prop.num_ascensores == 0):
+            reasons.append(f"Ascensor: el perfil lo descarta y el piso tiene {prop.num_ascensores}")
     if criteria.garage is True and not buyer_matching._at_least(prop.num_garaje_aparcam, 1):
         reasons.append(f"Garaje: el perfil lo pide y la propiedad tiene {_num(prop.num_garaje_aparcam)} plazas")
     if criteria.terrace is True and not buyer_matching._at_least(prop.num_terrazas, 1):
         reasons.append(f"Terraza: el perfil la pide y la propiedad tiene {_num(prop.num_terrazas)} terrazas")
+    # Marcas manuales del admin (PLAN_PERFIL_GARAJE_OPCIONAL_CUOTAS.md, D6)
+    if criteria.garage_optional is True and not prop.garage_optional:
+        reasons.append("Garaje opcional: el perfil lo pide y la propiedad no lo tiene marcado")
+    if criteria.installment_sale is True and not prop.installment_sale:
+        reasons.append("Venta por cuotas: el perfil la pide y la propiedad no la tiene marcada")
     return reasons
 
 

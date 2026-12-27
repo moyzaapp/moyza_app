@@ -178,13 +178,14 @@
                         {# Mismos mínimos que en la alerta (PLAN_PERFIL_UBICACION.md). Solo obligatorios con las
                            operaciones que lo exigen (Venta; PLAN_PERFIL_SOLO_VENTA.md): al cambiar la operación
                            el JS pone o quita los asteriscos #}
-                        <p class="text-sm font-medium text-gray-900">Datos mínimos: tipo, precio máximo, dormitorios, población y zona (si la población tiene zonas); para {{ PropertyTypeGroup.NO_BEDROOMS_TEXT }}: tipo, precio (mín. o máx.), población y zona</p>
                         {% set optional_operations = BusinessType.values() | reject("in", profile_required_operations) | list %}
-                        <p class="text-sm text-gray-500">Obligatorios en {{ profile_required_operations | join(" y ") | lower }}{% if optional_operations %}; en {{ optional_operations | join(" y ") | lower }}, opcionales{% endif %}.</p>
+                        {% set min_help = "Datos mínimos: tipo, precio máximo, dormitorios, población y zona (si la población tiene zonas); para " ~ PropertyTypeGroup.NO_BEDROOMS_TEXT ~ ": tipo, precio (mín. o máx.), población y zona"
+                            ~ ". Obligatorios en " ~ (profile_required_operations | join(" y ") | lower)
+                            ~ (("; en " ~ (optional_operations | join(" y ") | lower) ~ ", opcionales") if optional_operations else "") ~ "." %}
                         <p class="text-sm text-gray-500 mb-4">Al guardar queda registrado en la alerta #{{ work_alert.id }} («Contactado» la primera vez, «Perfil guardado» después) y pasas a su Propuesta.</p>
                         {% call search_profile_fields(criteria, location, property_types, alert_operation=(work_alert.business_type or ""), prefix="bc",
                                                       required_operations=profile_required_operations, minimums_if_filled=True,
-                                                      finance=buyer.finance) %}
+                                                      finance=buyer.finance, min_help=min_help) %}
                         <div class="sm:max-w-sm">
                             <p class="block text-sm font-medium text-gray-700 mb-1">Agente responsable</p>
                             <p class="rounded-xl border border-gray-200 bg-gray-50 px-3 py-2.5 text-sm text-gray-700">

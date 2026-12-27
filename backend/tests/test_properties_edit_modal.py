@@ -8,7 +8,7 @@ Modal «Editar propiedad» reorganizado y solo para el admin
   «Datos del CRM» debajo con el aviso del ETL y cada bloque en un <details>
   (el estado comercial dentro de «Información básica», porque el ETL también
   lo fija) e «Informes automáticos» al final en un <details> cerrado.
-- D3: casillas «Garaje» / «Venta por cuotas» en el modal; marcar y
+- D3: casillas «Garaje opcional» / «Venta por cuotas» en el modal; marcar y
   desmarcar deja historial «Sí» / «No»; el alta también las guarda.
 - D4: el formulario Off-Market las tiene y la edición las guarda con historial.
 
@@ -56,7 +56,7 @@ def db():
 @pytest.fixture
 def env(db, monkeypatch):
     """MOYZA; admin de MOYZA; Ana (agente de MOYZA con usuario); un cliente;
-    dos propiedades de Ana (una con garaje)."""
+    dos propiedades de Ana (una con garaje opcional)."""
     from app.core.config import settings
     from app.models.agent import Agent
     from app.models.client import Client
@@ -96,7 +96,7 @@ def env(db, monkeypatch):
 
     props = SimpleNamespace(
         normal=prop(f"{MARK} Normal Ana"),
-        garaje=prop(f"{MARK} Garaje Ana", garage_optional=True),
+        garaje=prop(f"{MARK} Garaje opcional Ana", garage_optional=True),
     )
     db.flush()
     db.expire_all()
@@ -191,7 +191,7 @@ def _reload(env, prop):
 
 def test_admin_ve_editar_con_las_marcas_en_data(env):
     html = _list_html(env, env.admin)
-    row = _row(html, f"{MARK} Garaje Ana")
+    row = _row(html, f"{MARK} Garaje opcional Ana")
     assert 'onclick="editPropertyFromButton(this)"' in row
     assert 'data-garage-optional="true"' in row and 'data-installment-sale="false"' in row
     row = _row(html, f"{MARK} Normal Ana")
@@ -201,7 +201,7 @@ def test_admin_ve_editar_con_las_marcas_en_data(env):
 
 def test_agente_no_ve_editar_ni_el_modal(env):
     html = _list_html(env, env.ana_user)
-    assert f"{MARK} Garaje Ana" in html and f"{MARK} Normal Ana" in html
+    assert f"{MARK} Garaje opcional Ana" in html and f"{MARK} Normal Ana" in html
     assert "editPropertyFromButton" not in html
     assert 'id="propertyModal"' not in html and "Datos del CRM" not in html
 
@@ -231,7 +231,7 @@ def test_admin_marca_y_desmarca_desde_el_modal_con_historial(env):
     assert p.garage_optional is True and p.installment_sale is False
     logs = _logs(env, prop, PropertyFlag.ALL)
     assert [(l.field_name, l.field_label, l.old_value, l.new_value) for l in logs] == [
-        ("garage_optional", "Garaje", "No", "Sí"),
+        ("garage_optional", "Garaje opcional", "No", "Sí"),
     ]
     assert logs[0].changed_by_id == env.admin.id
 
@@ -346,7 +346,7 @@ def test_off_market_alta_y_edicion_con_las_marcas(env):
     assert re.search(r'name="garage_optional"[^>]*checked', html)
     assert not re.search(r'name="installment_sale"[^>]*checked', html)
 
-    # Edición: cuotas marcada, garaje sin enviar (desmarcado)
+    # Edición: cuotas marcada, garaje opcional sin enviar (desmarcado)
     form = _off_market_form(env, installment_sale="true")
     request = _request(env, env.admin, f"/off-market/{prop.id}/edit", "POST", form=form)
     response = asyncio.run(off_market_update(prop.id, request, db=env.db))
@@ -355,6 +355,6 @@ def test_off_market_alta_y_edicion_con_las_marcas(env):
     assert p.installment_sale is True and p.garage_optional is False
     logs = _logs(env, prop, PropertyFlag.ALL)
     assert sorted((l.field_name, l.field_label, l.old_value, l.new_value) for l in logs) == [
-        ("garage_optional", "Garaje", "Sí", "No"),
+        ("garage_optional", "Garaje opcional", "Sí", "No"),
         ("installment_sale", "Venta por cuotas", "No", "Sí"),
     ]
