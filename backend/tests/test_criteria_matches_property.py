@@ -144,6 +144,18 @@ def test_ascensor_si_no_indiferente(elevator, lifts, expected):
     assert _match(_criteria(elevator=elevator), num_ascensores=lifts) is expected
 
 
+@pytest.mark.parametrize("kind, evaluated", [
+    ("Piso", True), ("Atico", True), ("Ático", True), ("Duplex", True), ("Planta Baja", True), ("Habitación", True),
+    ("Casa", False), ("Chalet", False), ("Edificio", False), ("Solar", False), ("Garaje", False), (None, False),
+])
+def test_ascensor_solo_en_viviendas_en_altura(kind, evaluated):
+    """PLAN_PERFIL_FILTROS_POR_TIPO.md, D3: en los demás tipos el ascensor se cumple siempre."""
+    for elevator, lifts in ((True, 0), (True, None), (False, 1)):
+        assert _match(_criteria(elevator=elevator), property_type=kind, num_ascensores=lifts) is not evaluated
+    for elevator, lifts in ((True, 1), (False, 0), (False, None)):
+        assert _match(_criteria(elevator=elevator), property_type=kind, num_ascensores=lifts)
+
+
 @pytest.mark.parametrize("garage, places, expected", [
     (None, None, True), (True, 1, True), (True, 0, False), (True, None, False), (False, None, True),
 ])
@@ -242,6 +254,10 @@ _CROSS_PROPERTIES = [
     dict(property_type="Terreno", num_dormitorios=None, price=60000, m2_construidos=0, m2_utiles=450, m2_parcela=9000),
     dict(property_type="Terreno", num_dormitorios=None, price=60000, m2_construidos=0, m2_utiles=0, m2_parcela=0),
     dict(property_type="Local", num_dormitorios=None, price=60000, m2_construidos=0, m2_utiles=None, m2_parcela=None),
+    # Ascensor por tipo (PLAN_PERFIL_FILTROS_POR_TIPO.md, D3), con y sin acentos
+    *(dict(property_type=kind, num_ascensores=lifts)
+      for kind in ("Atico", "Ático", "DÚPLEX", "Planta Baja", "Habitación", "Chalet", "Casa", "Garaje", None)
+      for lifts in (None, 0, 1)),
     # Marcas manuales (PLAN_PERFIL_GARAJE_OPCIONAL_CUOTAS.md)
     dict(garage_optional=True),
     dict(installment_sale=True),
@@ -263,6 +279,8 @@ _CROSS_CRITERIA = [
     dict(business_type="Venta", min_price=100000, max_price=130000),
     dict(elevator=True),
     dict(elevator=False),
+    dict(property_types=["Piso", "Casa"], elevator=True),
+    dict(property_types=["Piso", "Casa"], elevator=False),
     dict(garage=True, elevator=True, max_bedrooms=0),
     dict(min_bedrooms=1, max_bedrooms=3, min_bathrooms=2, elevator=False),
     dict(terrace=True),

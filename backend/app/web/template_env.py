@@ -154,8 +154,9 @@ templates.env.globals["TerracePreference"] = TerracePreference
 # las marcas de la propiedad (PLAN_PERFIL_GARAJE_OPCIONAL_CUOTAS.md)
 templates.env.globals["FlagPreference"] = FlagPreference
 templates.env.globals["PropertyFlag"] = PropertyFlag
-# Tipos sin dormitorios (terrenos, suelos, parcelas y locales) del formulario del
-# perfil y sus ayudas (PLAN_PERFIL_TERRENOS_LOCALES.md)
+# Grupos de tipos del formulario del perfil y sus ayudas: sin dormitorios
+# (terrenos, locales, garajes…; PLAN_PERFIL_TERRENOS_LOCALES.md) y con ascensor
+# (pisos, áticos…; PLAN_PERFIL_FILTROS_POR_TIPO.md)
 templates.env.globals["PropertyTypeGroup"] = PropertyTypeGroup
 # Selects de la situación económica del comprador (PLAN_SEIS_CAMBIOS_DICIEMBRE.md §B)
 templates.env.globals["ContractType"] = ContractType

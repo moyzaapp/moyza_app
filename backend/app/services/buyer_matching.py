@@ -20,8 +20,9 @@ PLAN_PERFIL_OBLIGATORIO.md también las creadas con referencia):
     que llega del formulario: así el formulario exige SIEMPRE los mínimos
     nuevos al guardar, también al editar un perfil antiguo.
     Variante relajada (PLAN_PERFIL_TERRENOS_LOCALES.md, D2): si TODOS los
-    tipos marcados son terrenos, suelos, parcelas o locales
-    (`types_without_bedrooms`, grupo `PropertyTypeGroup`), los dormitorios no
+    tipos marcados son de los que no tienen dormitorios (terrenos, solares,
+    locales, garajes, naves, oficinas y negocios; `types_without_bedrooms`,
+    grupo `PropertyTypeGroup.without_bedrooms`), los dormitorios no
     se exigen y el precio pide mín. o máx. (al menos uno, mayor que 0;
     etiqueta `PRICE_ANY_LABEL`). Con mezcla (Piso + Local), la regla normal.
   · Regla antigua (PLAN_PERFIL_UBICACION.md, decisión 4): tipo + precio
@@ -67,8 +68,13 @@ PLAN_PERFIL_OBLIGATORIO.md también las creadas con referencia):
   también los m² (D3).
 - Ascensor (PLAN_PERFIL_ZONAS.md, fase C): `elevator` NULL = indiferente,
   True = con ascensor (`num_ascensores >= 1`), False = sin ascensor
-  (`num_ascensores` 0 o vacío). En el formulario es un select opcional
-  (`ElevatorPreference`: "" / "yes" / "no"; `parse_elevator`, `elevator_value`).
+  (`num_ascensores` 0 o vacío). Solo se evalúa en las propiedades cuyo tipo es
+  una vivienda en altura (`PropertyTypeGroup.with_elevator`: piso, ático,
+  dúplex…; en SQL, `elevator_type_clause`): las demás (casas, chalets,
+  terrenos…) lo cumplen siempre, pida lo que pida el perfil
+  (PLAN_PERFIL_FILTROS_POR_TIPO.md, D3). En el formulario es un select opcional
+  (`ElevatorPreference`: "" / "yes" / "no"; `parse_elevator`, `elevator_value`)
+  que solo se ve con algún tipo de ese grupo marcado; oculto conserva su valor.
 - Garaje: `garage` NULL = indiferente, True = con garaje
   (`num_garaje_aparcam >= 1`; una propiedad sin el dato o con 0 cuenta como
   sin garaje, igual que el ascensor). Select opcional de dos opciones
@@ -90,7 +96,7 @@ PLAN_PERFIL_OBLIGATORIO.md también las creadas con referencia):
 from datetime import datetime
 from typing import Iterable, Optional
 
-from sqlalchemy import func, or_
+from sqlalchemy import func, not_, or_
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.core import business_calendar as bc
@@ -126,7 +132,7 @@ SUMMARY_MAX_PLACES = 2
 # marcada tiene zonas (ZONE_LABEL, va la última).
 PROFILE_MINIMUM_LABELS = ("tipo de inmueble", "precio máximo", "dormitorios", "población")
 ZONE_LABEL = "zona"
-# Precio en la regla relajada de terrenos, suelos, parcelas y locales
+# Precio en la regla relajada de los tipos sin dormitorios
 # (PLAN_PERFIL_TERRENOS_LOCALES.md, D2/D8): basta el mínimo o el máximo
 PRICE_ANY_LABEL = "precio (mín. o máx.)"
 # Regla antigua (perfiles anteriores a `settings.PROFILE_MINIMUMS_SINCE`)
@@ -183,7 +189,7 @@ def zone_required(criteria: Optional[BuyerSearchCriteria], geo_tree: dict) -> bo
 
 
 def types_without_bedrooms(types) -> bool:
-    """¿Todos los tipos son terrenos, suelos, parcelas o locales? (PLAN_PERFIL_TERRENOS_LOCALES.md, D2)
+    """¿Todos los tipos son del grupo sin dormitorios? (PLAN_PERFIL_TERRENOS_LOCALES.md, D2)
 
     Lista vacía → False (sin tipo no hay regla relajada). Con mezcla (Piso +
     Local) → False: se aplica la regla normal.
@@ -413,6 +419,18 @@ def province_clause(province: str):
     return func.trim(Property.cod_postal).like(prefix + "___")
 
 
+def elevator_type_clause():
+    """Condición SQL: la propiedad es una vivienda en altura (se le evalúa el ascensor).
+
+    Versión SQL de `PropertyTypeGroup.with_elevator` (PLAN_PERFIL_FILTROS_POR_TIPO.md,
+    D3): el tipo sin acentos y en minúsculas contiene alguna de
+    `ELEVATOR_KEYWORDS`. El tipo vacío (NULL) no es del grupo: el `coalesce`
+    evita que la negación dé NULL y descarte la propiedad.
+    """
+    folded = func.lower(func.translate(func.coalesce(Property.property_type, ""), "ÁÉÍÓÚáéíóú", "AEIOUaeiou"))
+    return or_(*(folded.like(f"%{keyword}%") for keyword in PropertyTypeGroup.ELEVATOR_KEYWORDS))
+
+
 def _matching_filters(query, criteria: BuyerSearchCriteria, company_id: Optional[int] = None):
     """Filtros del perfil sobre una consulta de `Property` (sin opciones de carga ni orden).
 
@@ -469,11 +487,14 @@ def _matching_filters(query, criteria: BuyerSearchCriteria, company_id: Optional
         query = query.filter(surface <= max_m2)
     if criteria.min_bathrooms is not None:
         query = query.filter(Property.num_banos_aseos >= criteria.min_bathrooms)
-    # Ascensor (PLAN_PERFIL_ZONAS.md, fase C): indiferente (NULL) no filtra
+    # Ascensor (PLAN_PERFIL_ZONAS.md, fase C): indiferente (NULL) no filtra. Solo
+    # se evalúa en viviendas en altura; casas, chalets… pasan siempre
+    # (PLAN_PERFIL_FILTROS_POR_TIPO.md, D3)
     if criteria.elevator is True:
-        query = query.filter(Property.num_ascensores >= 1)
+        query = query.filter(or_(not_(elevator_type_clause()), Property.num_ascensores >= 1))
     elif criteria.elevator is False:
-        query = query.filter(or_(Property.num_ascensores.is_(None), Property.num_ascensores == 0))
+        query = query.filter(or_(not_(elevator_type_clause()),
+                                 Property.num_ascensores.is_(None), Property.num_ascensores == 0))
     # Garaje: indiferente (NULL) no filtra; sin dato de plazas = sin garaje
     if criteria.garage is True:
         query = query.filter(Property.num_garaje_aparcam >= 1)
@@ -498,7 +519,8 @@ def _matching_filters(query, criteria: BuyerSearchCriteria, company_id: Optional
 # en SQL. Si cambia `_matching_filters`, hay que cambiar esta también; el test
 # cruzado de tests/test_criteria_matches_property.py compara las dos sobre la
 # base de datos y lo detecta. Las comparaciones con NULL siguen a SQL: un dato
-# vacío de la propiedad nunca cumple un filtro (salvo «sin ascensor»).
+# vacío de la propiedad nunca cumple un filtro (salvo «sin ascensor», y el
+# ascensor entero en los tipos que no son vivienda en altura).
 # Desde PLAN_PERFIL_TERRENOS_LOCALES.md (D4) hay una condición más en las dos:
 # la superficie contra `min_m2` / `max_m2`: la primera de construidos, útiles y
 # parcela que no sea NULL ni 0 (PLAN_M2_PARCELA_ETL.md, D2.5; `coalesce` de
@@ -558,7 +580,7 @@ def criteria_matches_property(criteria: BuyerSearchCriteria, prop) -> bool:
     `property_type` antiguo), operación, precio, dormitorios, superficie
     (`property_surface`: construidos, útiles o parcela, 0 = sin dato; sin
     ninguna no cumple, PLAN_M2_PARCELA_ETL.md D2.5), baños, ascensor (NULL =
-    sin), garaje (sin dato = sin garaje), terraza (sin dato = sin terraza) y
+    sin; solo en tipos con ascensor, PLAN_PERFIL_FILTROS_POR_TIPO.md D3), garaje (sin dato = sin garaje), terraza (sin dato = sin terraza) y
     las marcas manuales «Garaje opcional» y «Venta por cuotas» (vacía = sin
     marcar, PLAN_PERFIL_GARAJE_OPCIONAL_CUOTAS.md D6).
     """
@@ -597,10 +619,11 @@ def criteria_matches_property(criteria: BuyerSearchCriteria, prop) -> bool:
         return False
     if criteria.min_bathrooms is not None and not _at_least(prop.num_banos_aseos, criteria.min_bathrooms):
         return False
-    if criteria.elevator is True and not _at_least(prop.num_ascensores, 1):
-        return False
-    if criteria.elevator is False and not (prop.num_ascensores is None or prop.num_ascensores == 0):
-        return False
+    if criteria.elevator is not None and PropertyTypeGroup.with_elevator(prop.property_type):
+        if criteria.elevator and not _at_least(prop.num_ascensores, 1):
+            return False
+        if not criteria.elevator and not (prop.num_ascensores is None or prop.num_ascensores == 0):
+            return False
     if criteria.garage is True and not _at_least(prop.num_garaje_aparcam, 1):
         return False
     if criteria.terrace is True and not _at_least(prop.num_terrazas, 1):

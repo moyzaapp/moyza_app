@@ -4,12 +4,12 @@
   Lo usan la ficha del comprador (buyers/detail.html), el paso "Perfil" del
   detalle de una alerta y el seguimiento «Contactado» del modal de seguimiento
   (alerts/detail.html, PLAN_PERFIL_OBLIGATORIO.md). La superficie (m²) salió
-  del perfil (decisión cerrada 5) salvo para terrenos, suelos, parcelas y
-  locales (PLAN_PERFIL_TERRENOS_LOCALES.md, abajo).
+  del perfil (decisión cerrada 5) salvo para los tipos sin dormitorios
+  (PLAN_PERFIL_TERRENOS_LOCALES.md, abajo).
 
-  Terrenos, suelos, parcelas y locales (PLAN_PERFIL_TERRENOS_LOCALES.md): las
-  casillas de tipo del grupo (`PropertyTypeGroup.without_bedrooms`) llevan
-  `data-no-bedrooms="1"`.
+  Tipos sin dormitorios: terrenos, solares, locales, garajes, naves, oficinas y
+  negocios (PLAN_PERFIL_TERRENOS_LOCALES.md): las casillas de tipo del grupo
+  (`PropertyTypeGroup.without_bedrooms`) llevan `data-no-bedrooms="1"`.
   - Regla relajada (D2), solo si TODOS los tipos marcados son del grupo:
     dormitorios opcionales (ayuda `data-bedrooms-optional`) y precio «mín. o
     máx., al menos uno» (fieldset `data-price-min`, aviso `data-price-error`);
@@ -19,6 +19,16 @@
     del grupo (también en mezcla). Ocultos van deshabilitados (no se envían; el
     servidor los guarda en NULL si no hay tipo del grupo).
   Al pintar lo decide Jinja con los tipos guardados; después, search-profile.js.
+
+  Filtros por tipo (PLAN_PERFIL_FILTROS_POR_TIPO.md):
+  - Ascensor: solo se ve con algún tipo de vivienda en altura marcado
+    (`PropertyTypeGroup.with_elevator`, casillas con `data-elevator="1"`).
+  - Modo «grupo» (todos los tipos marcados sin dormitorios, es la regla
+    relajada): Operación, m², Precio e Imprescindibles; lo demás, en el
+    desplegable «Más filtros» (`data-more-filters`), cerrado si no tiene datos.
+  - Modo «vivienda» (lo demás, también mezcla o sin tipo): Operación,
+    Dormitorios, Baños/Ascensor, Garaje/Terraza, marcas, Precio y, si hay
+    mezcla, m²; sin desplegable.
 
   Ubicación en cascada (PLAN_PERFIL_UBICACION.md): País y Provincia como
   desplegables; Población y Zona como listas de casillas, cada nivel filtrado
@@ -79,11 +89,11 @@
 {% import "components/ui_macros.html" as ui %}
 
 {# Casilla de una población o zona (mismas clases que crea el JS) #}
-{# `no_bedrooms`: solo las casillas de tipo (PLAN_PERFIL_TERRENOS_LOCALES.md), las de
-   población y zona no lo usan #}
-{% macro _geo_box(name, value, checked, disabled, no_bedrooms=False) -%}
+{# `no_bedrooms` y `elevator`: solo las casillas de tipo (PLAN_PERFIL_TERRENOS_LOCALES.md y
+   PLAN_PERFIL_FILTROS_POR_TIPO.md), las de población y zona no los usan #}
+{% macro _geo_box(name, value, checked, disabled, no_bedrooms=False, elevator=False) -%}
 <label class="inline-flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-700 cursor-pointer hover:bg-gray-50">
-    <input type="checkbox" name="{{ name }}" value="{{ value }}" {% if checked %}checked{% endif %} {% if disabled %}disabled{% endif %}{% if no_bedrooms %} data-no-bedrooms="1"{% endif %}
+    <input type="checkbox" name="{{ name }}" value="{{ value }}" {% if checked %}checked{% endif %} {% if disabled %}disabled{% endif %}{% if no_bedrooms %} data-no-bedrooms="1"{% endif %}{% if elevator %} data-elevator="1"{% endif %}
         class="w-4 h-4 rounded border-gray-300 text-gray-900 focus:ring-gray-900/30">
     {{ value }}
 </label>
@@ -186,13 +196,23 @@
 {# Mínimos obligatorios al pintar: según la operación (PLAN_PERFIL_SOLO_VENTA.md) o fijos #}
 {% set required = (current_bt in required_operations) if required_operations is not none else required %}
 {% set validated = required or required_operations is not none or minimums_if_filled %}
-{# Terrenos, suelos, parcelas y locales (PLAN_PERFIL_TERRENOS_LOCALES.md) con los tipos
-   guardados: `relaxed` = todos del grupo (buyer_matching.types_without_bedrooms, D2);
-   `m2_shown` = alguno (buyer_matching.m2_applies, D3) #}
-{% set group = namespace(count=0) %}
-{% for st in selected_types %}{% if PropertyTypeGroup.without_bedrooms(st) %}{% set group.count = group.count + 1 %}{% endif %}{% endfor %}
+{# Tipos sin dormitorios (PLAN_PERFIL_TERRENOS_LOCALES.md) con los tipos guardados:
+   `relaxed` = todos del grupo (buyer_matching.types_without_bedrooms, D2), también es el
+   modo «grupo» del formulario (PLAN_PERFIL_FILTROS_POR_TIPO.md, D5);
+   `m2_shown` = alguno (buyer_matching.m2_applies, D3).
+   `elevator_shown` = algún tipo con ascensor (D4 del plan de filtros por tipo) #}
+{% set group = namespace(count=0, elevator=false) %}
+{% for st in selected_types %}
+{% if PropertyTypeGroup.without_bedrooms(st) %}{% set group.count = group.count + 1 %}{% endif %}
+{% if PropertyTypeGroup.with_elevator(st) %}{% set group.elevator = true %}{% endif %}
+{% endfor %}
+{% set elevator_shown = group.elevator %}
 {% set relaxed = (selected_types | length > 0) and group.count == (selected_types | length) %}
 {% set m2_shown = group.count > 0 %}
+{# ¿Algún campo de «Más filtros» tiene valor? (el ascensor solo cuenta si se ve) #}
+{% set more_filled = c and (c.min_bedrooms is not none or c.max_bedrooms is not none or c.min_bathrooms is not none
+                            or c.garage or c.terrace or c.garage_optional or c.installment_sale
+                            or (elevator_shown and c.elevator is not none)) %}
 <div class="space-y-5" data-profile-root {% if validated %}data-search-profile data-notes-name="{{ notes_name }}"
      {% if required_operations is not none %}data-required-operations="{{ required_operations | tojson | forceescape }}"{% elif required %}data-profile-required{% endif %}
      {% if minimums_if_filled %}data-minimums-if-filled{% endif %}{% endif %}>
@@ -208,7 +228,7 @@
         </legend>
         <div class="flex flex-wrap gap-2">
             {% for pt in type_options %}
-            {{ _geo_box("property_types", pt, pt in selected_types, false, PropertyTypeGroup.without_bedrooms(pt)) }}
+            {{ _geo_box("property_types", pt, pt in selected_types, false, PropertyTypeGroup.without_bedrooms(pt), PropertyTypeGroup.with_elevator(pt)) }}
             {% endfor %}
         </div>
         {% if not type_options %}<p class="text-sm text-gray-500">No hay tipos de inmueble registrados</p>{% endif %}
@@ -217,28 +237,20 @@
         {% endif %}
     </fieldset>
 
-    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-
-        <div>
-            <label for="{{ prefix }}BusinessType" class="block text-sm font-medium text-gray-700 mb-1">
-                Operación <span class="text-red-500" aria-hidden="true">*</span>
-            </label>
-            <select name="business_type" id="{{ prefix }}BusinessType" required class="{{ ui.input_class }}"
-                {% if alert_operation is not none %}aria-describedby="{{ prefix }}BusinessTypeHelp"{% endif %}>
-                <option value="" disabled {% if current_bt not in BusinessType.values() %}selected{% endif %}>Selecciona…</option>
-                {% for bt in BusinessType.values() %}
-                <option value="{{ bt }}" {% if current_bt == bt %}selected{% endif %}>{{ bt }}</option>
-                {% endfor %}
-            </select>
-            {% if alert_operation is not none %}
-            <p id="{{ prefix }}BusinessTypeHelp" class="text-xs text-gray-500 mt-1">Si la cambias, cambia la operación de la alerta</p>
-            {% endif %}
-        </div>
-
+    {# Filtros por tipo (PLAN_PERFIL_FILTROS_POR_TIPO.md, D5-D7). Dos bloques se pintan una vez y
+       cambian de sitio según el modo; el JS (syncTypes) los mueve al cambiar las casillas:
+       - `more_fields` (`data-more-fields`: dormitorios, baños, ascensor, garaje, terraza y
+         marcas): en modo vivienda, en la rejilla principal antes del precio; en modo grupo
+         (`relaxed`), dentro del desplegable «Más filtros» del final. Va con
+         `display: contents`: el envoltorio no cuenta en la rejilla en la que esté.
+       - `m2_fields`: en modo grupo, antes del precio y en media fila, junto a la operación; en
+         vivienda, después y a todo el ancho (`data-housing-wide`). #}
+    {% set more_fields %}
+        <div data-more-fields style="display: contents">
         {# Dormitorios (PLAN_PERFIL_DORMITORIOS_TERRAZA.md): mínimo del perfil = al menos uno de
            los dos (los dos = rango; iguales = exacto). Ninguno lleva `required`: el grupo
            `data-bedrooms-min` lo valida search-profile.js y el servidor (missing_profile_fields).
-           En regla relajada (todos los tipos terrenos, suelos, parcelas o locales) es opcional:
+           En regla relajada (todos los tipos sin dormitorios) es opcional:
            sin asterisco y con la ayuda `data-bedrooms-optional` en lugar de «Al menos uno» #}
         <fieldset id="{{ prefix }}Bedrooms"{% if validated %} data-bedrooms-min data-bedrooms-error="{{ prefix }}BedroomsError" aria-describedby="{{ prefix }}{{ 'BedroomsOptional' if relaxed else 'BedroomsHelp' }}"{% endif %}>
             <legend class="block text-sm font-medium text-gray-700 mb-1">
@@ -263,15 +275,20 @@
             {{ ui.field("min_bathrooms", "Baños mín.", type="number",
                         value=(c.min_bathrooms if c and c.min_bathrooms is not none else ""),
                         placeholder="–", attrs='min="0" max="10" inputmode="numeric"', id=prefix ~ "MinBathrooms") }}
-            {# Ascensor (PLAN_PERFIL_ZONAS.md, fase C): opcional, Indiferente por defecto #}
+            {# Ascensor (PLAN_PERFIL_ZONAS.md, fase C): opcional, Indiferente por defecto. Solo se ve
+               con algún tipo con ascensor marcado; oculto no va deshabilitado, para que el valor
+               guardado no se pierda (el cruce lo ignora en los demás tipos) #}
             {% set elevator = ((ElevatorPreference.YES if c.elevator else ElevatorPreference.NO) if c and c.elevator is not none else ElevatorPreference.ANY) %}
-            {{ ui.select("elevator", "Ascensor", ElevatorPreference.choices(), value=elevator, empty=none,
-                         id=prefix ~ "Elevator") }}
+            <div data-elevator-field{% if not elevator_shown %} class="hidden"{% endif %}>
+                {{ ui.select("elevator", "Ascensor", ElevatorPreference.choices(), value=elevator, empty=none,
+                             id=prefix ~ "Elevator") }}
+            </div>
         </div>
 
         {# Garaje y terraza (PLAN_PERFIL_DORMITORIOS_TERRAZA.md): opcionales, Indiferente por
-           defecto; solo "Con garaje" / "Con terraza" filtran (plazas / terrazas >= 1) #}
-        <div class="grid grid-cols-2 gap-3">
+           defecto; solo "Con garaje" / "Con terraza" filtran (plazas / terrazas >= 1). Dentro de
+           «Más filtros», a todo el ancho (`data-grouped-wide`), para no dejar hueco #}
+        <div class="grid grid-cols-2 gap-3{% if relaxed %} sm:col-span-2{% endif %}" data-grouped-wide>
             {{ ui.select("garage", "Garaje", GaragePreference.choices(),
                          value=(GaragePreference.YES if c and c.garage else GaragePreference.ANY), empty=none,
                          id=prefix ~ "Garage") }}
@@ -292,11 +309,50 @@
                          value=(FlagPreference.YES if c and c.installment_sale else FlagPreference.ANY), empty=none,
                          id=prefix ~ "InstallmentSale") }}
         </div>
+        </div>
+    {% endset %}
+    {% set m2_fields %}
+        {# m² (PLAN_PERFIL_TERRENOS_LOCALES.md, D3): opcionales, solo con algún tipo del grupo
+           sin dormitorios; ocultos van deshabilitados (no se envían). Mín. > máx. = aviso #}
+        {% set m2_attrs = 'min="0" step="1" inputmode="numeric"' ~ ('' if m2_shown else ' disabled') %}
+        <div id="{{ prefix }}M2" class="{% if not relaxed %}sm:col-span-2{% endif %}{% if not m2_shown %} hidden{% endif %}" data-m2-fields data-m2-error="{{ prefix }}M2Error" data-housing-wide>
+            <div class="grid grid-cols-2 gap-3">
+                {{ ui.field("min_m2", "m² mín.", type="number",
+                            value=((c.min_m2 | int) if m2_shown and c and c.min_m2 is not none else ""),
+                            placeholder="–", attrs=m2_attrs, id=prefix ~ "MinM2") }}
+                {{ ui.field("max_m2", "m² máx.", type="number",
+                            value=((c.max_m2 | int) if m2_shown and c and c.max_m2 is not none else ""),
+                            placeholder="–", attrs=m2_attrs, id=prefix ~ "MaxM2") }}
+            </div>
+            <p class="text-xs text-gray-500 mt-1">Superficie construida; si falta, útil; si falta, parcela</p>
+            <p id="{{ prefix }}M2Error" class="hidden text-xs text-red-600 mt-1" role="alert">El mínimo de m² no puede ser mayor que el máximo</p>
+        </div>
+    {% endset %}
+
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4" data-main-fields>
+
+        <div>
+            <label for="{{ prefix }}BusinessType" class="block text-sm font-medium text-gray-700 mb-1">
+                Operación <span class="text-red-500" aria-hidden="true">*</span>
+            </label>
+            <select name="business_type" id="{{ prefix }}BusinessType" required class="{{ ui.input_class }}"
+                {% if alert_operation is not none %}aria-describedby="{{ prefix }}BusinessTypeHelp"{% endif %}>
+                <option value="" disabled {% if current_bt not in BusinessType.values() %}selected{% endif %}>Selecciona…</option>
+                {% for bt in BusinessType.values() %}
+                <option value="{{ bt }}" {% if current_bt == bt %}selected{% endif %}>{{ bt }}</option>
+                {% endfor %}
+            </select>
+            {% if alert_operation is not none %}
+            <p id="{{ prefix }}BusinessTypeHelp" class="text-xs text-gray-500 mt-1">Si la cambias, cambia la operación de la alerta</p>
+            {% endif %}
+        </div>
+
+        {% if relaxed %}{{ m2_fields }}{% else %}{{ more_fields }}{% endif %}
 
         {# Precio: en la regla normal el máximo es mínimo del perfil (`required` +
            `data-profile-min`); en la relajada basta el mín. o el máx. (grupo
            `data-price-min`, lo valida search-profile.js y el servidor) #}
-        <fieldset id="{{ prefix }}Price" class="sm:col-span-2"{% if validated %} data-price-min data-price-error="{{ prefix }}PriceError"{% endif %}>
+        <fieldset id="{{ prefix }}Price" class="sm:col-span-2"{% if validated %} data-price-min data-price-error="{{ prefix }}PriceError"{% endif %} data-price-fields>
             <div class="grid grid-cols-2 gap-3">
                 {{ ui.field("min_price", "Precio mín. (€)", type="number",
                             value=((c.min_price | int) if c and c.min_price is not none else ""),
@@ -311,25 +367,27 @@
             {% endif %}
         </fieldset>
 
-        {# m² (PLAN_PERFIL_TERRENOS_LOCALES.md, D3): opcionales, solo con algún tipo del grupo
-           sin dormitorios; ocultos van deshabilitados (no se envían). Mín. > máx. = aviso #}
-        {% set m2_attrs = 'min="0" step="1" inputmode="numeric"' ~ ('' if m2_shown else ' disabled') %}
-        <div id="{{ prefix }}M2" class="sm:col-span-2{% if not m2_shown %} hidden{% endif %}" data-m2-fields data-m2-error="{{ prefix }}M2Error">
-            <div class="grid grid-cols-2 gap-3">
-                {{ ui.field("min_m2", "m² mín.", type="number",
-                            value=((c.min_m2 | int) if m2_shown and c and c.min_m2 is not none else ""),
-                            placeholder="–", attrs=m2_attrs, id=prefix ~ "MinM2") }}
-                {{ ui.field("max_m2", "m² máx.", type="number",
-                            value=((c.max_m2 | int) if m2_shown and c and c.max_m2 is not none else ""),
-                            placeholder="–", attrs=m2_attrs, id=prefix ~ "MaxM2") }}
-            </div>
-            <p class="text-xs text-gray-500 mt-1">Superficie construida; si falta, útil; si falta, parcela</p>
-            <p id="{{ prefix }}M2Error" class="hidden text-xs text-red-600 mt-1" role="alert">El mínimo de m² no puede ser mayor que el máximo</p>
-        </div>
+        {% if not relaxed %}{{ m2_fields }}{% endif %}
     </div>
 
     {{ ui.field(notes_name, "Imprescindibles", type="textarea", value=(c.notes if c and c.notes else ""),
                 placeholder="Ej: planta baja, terraza, sin reformar…", id=prefix ~ "Notes") }}
+
+    {# «Más filtros» (modo grupo): cerrado salvo que alguno de sus campos visibles tenga valor.
+       En modo vivienda está vacío y oculto (los campos van en la rejilla principal). Mismas
+       clases que «Situación económica» #}
+    <details class="group rounded-xl border border-gray-200{% if not relaxed %} hidden{% endif %}" data-more-filters {% if relaxed and more_filled %}open{% endif %}>
+        <summary class="flex items-center justify-between gap-3 min-h-[2.75rem] px-3 sm:px-4 py-2 cursor-pointer select-none rounded-xl text-sm font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 [&::-webkit-details-marker]:hidden list-none">
+            <span>
+                Más filtros
+                <span class="font-normal text-gray-500">· dormitorios, baños, garaje, terraza…</span>
+            </span>
+            <svg class="w-5 h-5 shrink-0 text-gray-500 transition-transform group-open:rotate-180" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="m19.5 8.25-7.5 7.5-7.5-7.5"/></svg>
+        </summary>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 px-3 sm:px-4 pb-3 sm:pb-4 pt-1" data-more-body>
+            {% if relaxed %}{{ more_fields }}{% endif %}
+        </div>
+    </details>
 
     {{ _finance(finance, prefix) }}
 

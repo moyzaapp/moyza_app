@@ -243,6 +243,23 @@ def test_reasons_superficie(built, useful, low, high, expected):
     assert audit.reasons_not_matching(criteria, prop) == []
 
 
+@pytest.mark.parametrize("kind, elevator, lifts, expected", [
+    ("Piso", True, 0, ["Ascensor: el perfil lo pide y el piso tiene 0"]),
+    ("Atico", True, None, ["Ascensor: el perfil lo pide y el piso tiene sin dato"]),
+    ("Piso", False, 2, ["Ascensor: el perfil lo descarta y el piso tiene 2"]),
+    ("Piso", True, 1, []), ("Piso", False, None, []), ("Piso", None, 0, []),
+    ("Casa", True, 0, []), ("Chalet", True, None, []), ("Casa", False, 1, []), (None, True, 0, []),
+])
+def test_reasons_ascensor_solo_en_viviendas_en_altura(kind, elevator, lifts, expected):
+    """PLAN_PERFIL_FILTROS_POR_TIPO.md, D3: tercera réplica del cruce (sin base de datos)."""
+    from app.models.buyer_search_criteria import BuyerSearchCriteria
+    prop = SimpleNamespace(status="Activa", agent_id=1, property_type=kind, business_type="Venta",
+                           num_ascensores=lifts)
+    criteria = BuyerSearchCriteria(elevator=elevator)
+    assert audit.reasons_not_matching(criteria, prop) == expected
+    assert (not expected) == buyer_matching.criteria_matches_property(criteria, prop)
+
+
 @pytest.mark.parametrize("flag, reason", [
     ("garage_optional", "Garaje opcional: el perfil lo pide y la propiedad no lo tiene marcado"),
     ("installment_sale", "Venta por cuotas: el perfil la pide y la propiedad no la tiene marcada"),

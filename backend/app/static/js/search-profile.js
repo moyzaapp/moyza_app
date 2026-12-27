@@ -55,9 +55,10 @@
  * con `min_bedrooms` y `max_bedrooms`; basta uno de los dos. Con los dos vacíos
  * se cancela el envío y se muestra el aviso `data-bedrooms-error`.
  *
- * Terrenos, suelos, parcelas y locales (PLAN_PERFIL_TERRENOS_LOCALES.md): las
- * casillas de tipo del grupo llevan `data-no-bedrooms="1"` (lo decide el
- * servidor con PropertyTypeGroup.without_bedrooms). El bloque `[data-profile-root]`
+ * Tipos sin dormitorios: terrenos, solares, locales, garajes, naves, oficinas
+ * y negocios (PLAN_PERFIL_TERRENOS_LOCALES.md). Las casillas de tipo del grupo
+ * llevan `data-no-bedrooms="1"` (lo decide el servidor con
+ * PropertyTypeGroup.without_bedrooms). El bloque `[data-profile-root]`
  * es el del macro (con o sin mínimos).
  *   - Regla relajada (D2, `relaxedRule`): hay tipos marcados y TODOS son del
  *     grupo. Entonces los dormitorios no se exigen (sin asterisco ni aviso; se
@@ -69,6 +70,15 @@
  *     `[data-m2-fields]` (oculto, sus campos van deshabilitados y no se
  *     envían). Mín. > máx. cancela el envío con el aviso `data-m2-error`.
  * El servidor lo valida igualmente (missing_profile_fields, m2_range_error).
+ *
+ * Filtros por tipo (PLAN_PERFIL_FILTROS_POR_TIPO.md), en `syncTypes`:
+ *   - Ascensor (`elevatorApplies`): `[data-elevator-field]` solo se ve con algún
+ *     tipo marcado con `data-elevator="1"`. Oculto NO se deshabilita: conserva
+ *     y envía su valor (el cruce lo ignora en los tipos sin ascensor).
+ *   - Modo grupo (`relaxedRule`) o vivienda (lo demás): `syncMode` lleva el
+ *     bloque `[data-more-fields]` al desplegable `[data-more-filters]` («Más
+ *     filtros») y pone los m² antes del precio, o los devuelve a la rejilla
+ *     principal y oculta el desplegable. El servidor ya pinta el modo inicial.
  */
 (function () {
     'use strict';
@@ -290,7 +300,7 @@
     var VALUE_NAMES = ['min_price', 'max_price', 'min_bedrooms', 'max_bedrooms', 'min_bathrooms',
         'elevator', 'garage', 'terrace', 'garage_optional', 'installment_sale', 'province', 'min_m2', 'max_m2'];
 
-    // --------------------- terrenos, suelos, parcelas y locales (sin dormitorios)
+    // ------------------------ tipos sin dormitorios (terrenos, locales, garajes…)
     // (PLAN_PERFIL_TERRENOS_LOCALES.md). `root`: el bloque del macro.
 
     function checkedTypes(root) {
@@ -309,13 +319,59 @@
         return checkedTypes(root).some(function (input) { return input.hasAttribute('data-no-bedrooms'); });
     }
 
+    // Algún tipo marcado es una vivienda en altura (PLAN_PERFIL_FILTROS_POR_TIPO.md, D4)
+    function elevatorApplies(root) {
+        return checkedTypes(root).some(function (input) { return input.hasAttribute('data-elevator'); });
+    }
+
+    // ¿Algún campo visible de «Más filtros» tiene valor? (el ascensor oculto no cuenta)
+    function moreFilled(fields) {
+        return Array.prototype.slice.call(fields.querySelectorAll('input, select')).some(function (field) {
+            return !field.closest('[data-elevator-field].hidden') && String(field.value || '').trim() !== '';
+        });
+    }
+
+    // Modo grupo / vivienda (D5-D7). Solo toca el DOM si el modo cambia: se llama en
+    // cada tecla y mover un campo con el foco lo haría perder; además así se respeta
+    // el desplegable tal como lo haya dejado el agente.
+    function syncMode(root) {
+        var main = root.querySelector('[data-main-fields]');
+        var fields = root.querySelector('[data-more-fields]');
+        var details = root.querySelector('[data-more-filters]');
+        var body = details && details.querySelector('[data-more-body]');
+        var price = root.querySelector('[data-price-fields]');
+        var m2 = root.querySelector('[data-m2-fields]');
+        if (!main || !fields || !body || !price || !m2) return;
+        var grouped = relaxedRule(root);
+        if (grouped === body.contains(fields)) return;
+        if (grouped) {
+            body.appendChild(fields);
+            main.insertBefore(m2, price);
+            details.open = moreFilled(fields);
+        } else {
+            main.insertBefore(fields, price);
+            main.insertBefore(m2, price.nextSibling);
+        }
+        details.classList.toggle('hidden', !grouped);
+        // A todo el ancho en un modo y en media fila en el otro, para no dejar huecos
+        Array.prototype.slice.call(root.querySelectorAll('[data-housing-wide], [data-grouped-wide]')).forEach(function (block) {
+            block.classList.toggle('sm:col-span-2', grouped === block.hasAttribute('data-grouped-wide'));
+        });
+    }
+
     function profileRoot(el) {
         return el && el.closest ? el.closest('[data-profile-root]') : null;
     }
 
-    // Bloque de m²: visible (y habilitado) solo si algún tipo marcado es del grupo
+    // Lo que depende de los tipos marcados: ascensor, modo del formulario y bloque de
+    // m² (visible y habilitado solo si algún tipo marcado es del grupo)
     function syncTypes(root) {
         if (!root) return;
+        var lift = elevatorApplies(root);
+        Array.prototype.slice.call(root.querySelectorAll('[data-elevator-field]')).forEach(function (cell) {
+            cell.classList.toggle('hidden', !lift);
+        });
+        syncMode(root);
         var applies = m2Applies(root);
         Array.prototype.slice.call(root.querySelectorAll('[data-m2-fields]')).forEach(function (block) {
             block.classList.toggle('hidden', !applies);
@@ -483,7 +539,7 @@
             if (group.disabled || group.closest('fieldset[disabled]')) continue;
             var root = group.closest('[data-search-profile]');
             if (!minimumsEnforced(root)) continue;
-            // Terrenos, suelos, parcelas y locales: dormitorios opcionales
+            // Tipos sin dormitorios: opcionales
             if (relaxedRule(root)) continue;
             var missing = bedroomsMissing(group);
             showGroupError(group, 'data-bedrooms-error', missing);
@@ -502,9 +558,9 @@
     });
 
     // ------------------------------------- precio en regla relajada
-    // (PLAN_PERFIL_TERRENOS_LOCALES.md, D2) Con todos los tipos marcados
-    // terrenos, suelos, parcelas o locales basta el precio mín. o el máx.
-    // (alguno mayor que 0); en la regla normal manda el `required` del máximo.
+    // (PLAN_PERFIL_TERRENOS_LOCALES.md, D2) Con todos los tipos marcados sin
+    // dormitorios basta el precio mín. o el máx. (alguno mayor que 0); en la
+    // regla normal manda el `required` del máximo.
 
     function positiveValue(group, name) {
         var input = group.querySelector('input[name="' + name + '"]');
@@ -577,14 +633,21 @@
         if (block && !m2Inverted(block)) showGroupError(block, 'data-m2-error', false);
     });
 
-    // Marcar o desmarcar un tipo muestra u oculta los m² (también sin mínimos);
-    // la regla de dormitorios y precio la cambia syncMinimums, que el listener
+    // Marcar o desmarcar un tipo cambia el ascensor, el modo del formulario y los m²
+    // (también sin mínimos); la regla de dormitorios y precio la cambia syncMinimums, que el listener
     // de `change` de abajo llama en los bloques con `data-search-profile`
     document.addEventListener('change', function (e) {
         var target = e.target;
         if (!target || target.name !== 'property_types') return;
         syncTypes(profileRoot(target));
     });
+
+    // Un campo no válido dentro de «Más filtros» cerrado (p. ej. 25 dormitorios) no se
+    // puede enfocar y el navegador cancelaría el envío sin decir nada: se abre antes
+    document.addEventListener('invalid', function (e) {
+        var details = e.target && e.target.closest ? e.target.closest('[data-more-filters]') : null;
+        if (details) details.open = true;
+    }, true);
 
     function syncAll() {
         var roots = document.querySelectorAll('[data-search-profile]');

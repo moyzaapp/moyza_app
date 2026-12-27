@@ -169,8 +169,8 @@ def test_migracion_property_types():
 
 
 # ---------------------------------------------------------------------------
-# Tipos sin dormitorios: terrenos, suelos, parcelas y locales
-# (PLAN_PERFIL_TERRENOS_LOCALES.md, D1-D3)
+# Tipos sin dormitorios: terrenos, solares, locales, garajes, naves, oficinas y
+# negocios (PLAN_PERFIL_TERRENOS_LOCALES.md, D1-D3; PLAN_PERFIL_FILTROS_POR_TIPO.md, D1)
 # ---------------------------------------------------------------------------
 
 
@@ -178,9 +178,16 @@ def test_migracion_property_types():
     ("Terreno", True), ("terreno rústico", True), ("LOCAL COMERCIAL", True), ("Local", True),
     ("Solar", True), ("Solar urbano", True), ("Parcela", True), ("Suelo urbano", True),
     ("Lócal", True),                                  # sin distinguir acentos
-    # Fuera del grupo por decisión del usuario (D1): nave, oficina, garaje, trastero
-    ("Piso", False), ("Nave", False), ("Nave industrial", False), ("Oficina", False), ("Garaje", False),
-    ("Trastero", False), ("Casa", False), ("", False), ("   ", False), (None, False),
+    # Tipos reales del CRM (PLAN_PERFIL_FILTROS_POR_TIPO.md, D1); garaje, nave, oficina
+    # y negocio entran desde el 2026-12-26
+    ("Local Com.", True), ("Terreno Urbano", True), ("Terreno Rústico", True), ("Terreno Urbanizable", True),
+    ("Terreno Industrial", True), ("Parc. Ind.", True), ("Garaje", True), ("Nave Industrial", True),
+    ("Oficina", True), ("Negocio", True),
+    # Fuera del grupo: viviendas, finca (muchas llevan casa), edificio, hotel, habitación, trastero
+    ("Piso", False), ("Casa", False), ("Chalet", False), ("Atico", False), ("Duplex", False),
+    ("Apartamento", False), ("Planta Baja", False), ("Palacete", False), ("Finca Rúst.", False),
+    ("Edificio", False), ("Hotel", False), ("Complejo Hotelero", False), ("Habitación", False),
+    ("Trastero", False), ("", False), ("   ", False), (None, False),
     # «Localidad» contiene «local» y entra en el grupo: se acepta a sabiendas porque
     # no es un tipo de inmueble real del CRM (la regla es «contiene la palabra», D1)
     ("Localidad", True),
@@ -190,8 +197,25 @@ def test_grupo_sin_dormitorios(name, expected):
 
 
 def test_textos_del_grupo():
-    assert PropertyTypeGroup.NO_BEDROOMS_KEYWORDS == ("terreno", "suelo", "parcela", "solar", "local")
-    assert PropertyTypeGroup.NO_BEDROOMS_TEXT == "terrenos, suelos, parcelas y locales"
+    assert PropertyTypeGroup.NO_BEDROOMS_KEYWORDS == (
+        "terreno", "suelo", "parcela", "parc", "solar", "local", "garaje", "nave", "oficina", "negocio")
+    assert PropertyTypeGroup.NO_BEDROOMS_TEXT == "terrenos, solares, locales, garajes, naves, oficinas y negocios"
+    assert PropertyTypeGroup.ELEVATOR_KEYWORDS == (
+        "piso", "atico", "duplex", "apartamento", "estudio", "loft", "planta baja", "habitacion")
+
+
+@pytest.mark.parametrize("name, expected", [
+    ("Piso", True), ("PISO", True), ("Atico", True), ("Ático", True), ("Duplex", True), ("Dúplex", True),
+    ("Apartamento", True), ("Apartamentos Turísticos", True), ("Estudio", True), ("Loft", True),
+    ("Planta Baja", True), ("Habitación", True),
+    ("Casa", False), ("Chalet", False), ("Villa", False), ("Adosado", False), ("Bungalow", False),
+    ("Palacete", False), ("Edificio", False), ("Hotel", False), ("Complejo Hotelero", False),
+    ("Finca Rúst.", False), ("Solar", False), ("Local Com.", False), ("Garaje", False), ("Parc. Ind.", False),
+    ("", False), ("   ", False), (None, False),
+])
+def test_grupo_con_ascensor(name, expected):
+    """PLAN_PERFIL_FILTROS_POR_TIPO.md, D2: viviendas en altura, con los tipos reales del CRM."""
+    assert PropertyTypeGroup.with_elevator(name) is expected
 
 
 @pytest.mark.parametrize("types, relaxed, m2", [
@@ -199,6 +223,7 @@ def test_textos_del_grupo():
     (None, False, False),
     (["Terreno"], True, True),
     (["Local comercial", "Parcela"], True, True),
+    (["Garaje", "Oficina"], True, True),
     (["Piso", "Local"], False, True),                 # mezcla: regla normal, pero con m²
     (["Piso", "Casa"], False, False),
     (["Terreno", ""], True, True),                    # vacíos no cuentan

@@ -538,7 +538,8 @@ class ElevatorPreference:
 
     Valores del select "Ascensor" (opcional, "Indiferente" por defecto). En la
     base de datos `buyer_search_criteria.elevator` es NULL / True / False
-    (`buyer_matching.parse_elevator` y `elevator_value` traducen).
+    (`buyer_matching.parse_elevator` y `elevator_value` traducen). Solo se
+    evalúa en tipos con ascensor (`PropertyTypeGroup.with_elevator`).
     """
     ANY = ""
     YES = "yes"
@@ -606,22 +607,36 @@ class FlagPreference:
 
 
 class PropertyTypeGroup:
-    """Tipos de inmueble sin dormitorios (PLAN_PERFIL_TERRENOS_LOCALES.md, D1).
+    """Grupos de tipos de inmueble: sin dormitorios y con ascensor
+    (PLAN_PERFIL_TERRENOS_LOCALES.md, D1; PLAN_PERFIL_FILTROS_POR_TIPO.md, D1 y D2).
 
     Los tipos del perfil son los valores de `properties.property_type` que
-    escribe el CRM (no hay lista fija), así que el grupo se reconoce por
-    palabra clave: un tipo es del grupo si su nombre contiene alguna de
-    `NO_BEDROOMS_KEYWORDS`, sin distinguir mayúsculas ni acentos («Local
-    comercial», «Terreno rústico», «LOCAL», «Solar urbano»). Nave, oficina,
-    garaje y trastero NO entran (decisión del usuario). Si el CRM usa otra
-    palabra (p. ej. «Finca rústica»), basta ampliar la tupla.
+    escribe el CRM (no hay lista fija), así que cada grupo se reconoce por
+    palabra clave: un tipo es del grupo si su nombre contiene alguna de sus
+    palabras, sin distinguir mayúsculas ni acentos («Local Com.», «Terreno
+    Rústico», «Atico», «LOCAL»). Si el CRM usa otra palabra, basta ampliar la
+    tupla.
 
-    Lo usan `buyer_matching` (regla relajada de mínimos, D2; m², D3) y el
-    formulario del perfil (`data-no-bedrooms`).
+    - Sin dormitorios (`without_bedrooms`): terrenos, solares, locales,
+      garajes, naves, oficinas y negocios. «parc» cubre «Parc. Ind.» (y
+      también «parcela», que se deja por claridad). Garaje, nave, oficina y
+      negocio entran desde el 2026-12-26 (decisión del usuario; antes no). NO
+      entran finca (muchas llevan casa), edificio, hotel, habitación ni
+      trastero. Lo usan `buyer_matching` (regla relajada de mínimos y m²) y el
+      formulario del perfil (`data-no-bedrooms`, modo «grupo»).
+    - Con ascensor (`with_elevator`): viviendas en altura. Solo en estos tipos
+      se evalúa el filtro «Ascensor» del perfil; el resto (casa, chalet,
+      villa, adosado, edificio, hotel…) no tiene ascensor que valorar y lo
+      cumple siempre. Lo usan las tres copias del cruce
+      (`buyer_matching.elevator_type_clause` es su versión SQL) y el
+      formulario (`data-elevator`).
     """
-    NO_BEDROOMS_KEYWORDS = ("terreno", "suelo", "parcela", "solar", "local")
-    # Texto de las ayudas «Datos mínimos: …» (D8)
-    NO_BEDROOMS_TEXT = "terrenos, suelos, parcelas y locales"
+    NO_BEDROOMS_KEYWORDS = ("terreno", "suelo", "parcela", "parc", "solar", "local", "garaje", "nave",
+                            "oficina", "negocio")
+    # Texto de las ayudas «Datos mínimos: …» y «Opcional para …»
+    NO_BEDROOMS_TEXT = "terrenos, solares, locales, garajes, naves, oficinas y negocios"
+    # Sin acentos y en minúsculas (se comparan con `_fold` y, en SQL, con `translate` + `lower`)
+    ELEVATOR_KEYWORDS = ("piso", "atico", "duplex", "apartamento", "estudio", "loft", "planta baja", "habitacion")
 
     @staticmethod
     def _fold(text) -> str:
@@ -630,10 +645,19 @@ class PropertyTypeGroup:
         return "".join(ch for ch in decomposed if not unicodedata.combining(ch)).casefold()
 
     @classmethod
+    def _matches(cls, name, keywords) -> bool:
+        folded = cls._fold(name)
+        return any(keyword in folded for keyword in keywords)
+
+    @classmethod
     def without_bedrooms(cls, name) -> bool:
         """¿El tipo `name` es de los que no tienen dormitorios? Vacío o None → False."""
-        folded = cls._fold(name).strip()
-        return bool(folded) and any(keyword in folded for keyword in cls.NO_BEDROOMS_KEYWORDS)
+        return cls._matches(name, cls.NO_BEDROOMS_KEYWORDS)
+
+    @classmethod
+    def with_elevator(cls, name) -> bool:
+        """¿El tipo `name` es una vivienda en altura (se valora el ascensor)? Vacío o None → False."""
+        return cls._matches(name, cls.ELEVATOR_KEYWORDS)
 
 
 class ContractType:

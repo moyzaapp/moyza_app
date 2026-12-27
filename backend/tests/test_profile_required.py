@@ -582,7 +582,7 @@ def test_listado_chip_sin_perfil_solo_admin(env):
 
 
 # ---------------------------------------------------------------------------
-# Terrenos, suelos, parcelas y locales: sin dormitorios, precio mín. o máx.
+# Tipos sin dormitorios (terrenos, locales, garajes…): sin ese dato, precio mín. o máx.
 # y m² opcionales (PLAN_PERFIL_TERRENOS_LOCALES.md, D2, D3 y D8)
 # ---------------------------------------------------------------------------
 

@@ -2444,16 +2444,16 @@ async def save_alert_search_profile(
     """Guarda el perfil de búsqueda del comprador desde su alerta (paso Perfil).
 
     PLAN_ALERTA_SIN_REFERENCIA.md (decisión cerrada 4): upsert del perfil del
-    comprador (uno por comprador; m² solo para terrenos, suelos, parcelas y
-    locales, PLAN_PERFIL_TERRENOS_LOCALES.md D3) con la operación y el agente de la
+    comprador (uno por comprador; m² solo para tipos sin
+    dormitorios: terrenos, locales, garajes…, PLAN_PERFIL_TERRENOS_LOCALES.md D3) con la operación y el agente de la
     alerta. Vale para cualquier alerta, con o sin referencia.
 
     PLAN_PERFIL_OBLIGATORIO.md: el perfil debe traer los mínimos
     (`buyer_matching.missing_profile_fields`; desde PLAN_PERFIL_ZONAS.md tipo,
     precio máximo, dormitorios mín. o máx. (PLAN_PERFIL_DORMITORIOS_TERRAZA.md),
     población y zona si la población tiene zonas; mín. de dormitorios no mayor
-    que el máx., `bedrooms_range_error`; para terrenos, suelos, parcelas y
-    locales sin dormitorios y con precio mín. o máx., y m² opcionales con
+    que el máx., `bedrooms_range_error`; para tipos sin dormitorios
+    (terrenos, locales, garajes…) sin ese dato y con precio mín. o máx., y m² opcionales con
     `m2_range_error`, PLAN_PERFIL_TERRENOS_LOCALES.md); si no, no se guarda nada. Si el perfil del
     comprador aún NO estaba completo, guardarlo registra un seguimiento
     CONTACTADO (perfil = contactado, avanza la etapa); si ya lo estaba, es una

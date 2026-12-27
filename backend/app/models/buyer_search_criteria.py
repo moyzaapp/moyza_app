@@ -54,7 +54,9 @@ class BuyerSearchCriteria(Base):
     min_bathrooms = Column(SmallInteger, nullable=True)
 
     # Ascensor (PLAN_PERFIL_ZONAS.md, fase C): NULL = indiferente, True = con
-    # ascensor, False = sin ascensor. Se cruza con `Property.num_ascensores`.
+    # ascensor, False = sin ascensor. Se cruza con `Property.num_ascensores`, solo
+    # en viviendas en altura (`PropertyTypeGroup.with_elevator`); casas, chalets…
+    # lo cumplen siempre (PLAN_PERFIL_FILTROS_POR_TIPO.md, D3).
     elevator = Column(Boolean, nullable=True)
 
     # Garaje: NULL = indiferente, True = con garaje. Se cruza con
