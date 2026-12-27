@@ -692,7 +692,7 @@ def test_formulario_tipos_sin_dormitorios_perfil_de_piso(env):
     assert "Indica al menos el precio mínimo o el máximo" in html
     assert " required " in _input_tag(html, "spMaxPrice")
     assert _m2_tag(html, "sp") == ('<div id="spM2" class="sm:col-span-2 hidden" data-m2-fields '
-                                   'data-m2-error="spM2Error" data-housing-wide>')
+                                   'data-m2-error="spM2Error">')
     # Ocultos van deshabilitados y sin el valor antiguo (un valor oculto nunca filtra)
     min_m2 = _input_tag(html, "spMinM2")
     assert 'inputmode="numeric" disabled' in min_m2 and 'value=""' in min_m2
@@ -718,7 +718,7 @@ def test_formulario_tipos_sin_dormitorios_perfil_de_local(env):
     assert "required" not in _input_tag(html, "spMaxPrice")
     assert "data-profile-min" in _input_tag(html, "spMaxPrice")    # el JS lo vuelve a exigir si cambia el tipo
     # Modo grupo (PLAN_PERFIL_FILTROS_POR_TIPO.md): m² en media fila, junto a la operación
-    assert _m2_tag(html, "sp") == '<div id="spM2" class="" data-m2-fields data-m2-error="spM2Error" data-housing-wide>'
+    assert _m2_tag(html, "sp") == '<div id="spM2" class="" data-m2-fields data-m2-error="spM2Error">'
     min_m2, max_m2 = _input_tag(html, "spMinM2"), _input_tag(html, "spMaxM2")
     assert 'name="min_m2" value="100"' in min_m2 and 'inputmode="numeric" disabled' not in min_m2
     assert 'name="max_m2" value="500"' in max_m2

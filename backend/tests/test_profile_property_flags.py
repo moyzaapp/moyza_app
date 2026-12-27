@@ -221,9 +221,9 @@ def test_formulario_con_los_dos_selects(env):
         assert f'<label for="sp{SELECT_ID[flag]}"' in html
         # El modal de seguimiento lleva sus propios selects
         assert f'id="fu{SELECT_ID[flag]}" name="{flag}"' in html
-    # Justo debajo de Garaje / Terraza
-    order = [html.index(f'id="sp{name}"') for name in ("Garage", "Terrace", "GarageOptional", "InstallmentSale",
-                                                       "MinPrice")]
+    # En «Más filtros» (tras el precio), justo debajo de Garaje / Terraza
+    order = [html.index(f'id="sp{name}"') for name in ("MinPrice", "Garage", "Terrace", "GarageOptional",
+                                                       "InstallmentSale")]
     assert order == sorted(order)
 
 

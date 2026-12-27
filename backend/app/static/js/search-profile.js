@@ -75,10 +75,10 @@
  *   - Ascensor (`elevatorApplies`): `[data-elevator-field]` solo se ve con algún
  *     tipo marcado con `data-elevator="1"`. Oculto NO se deshabilita: conserva
  *     y envía su valor (el cruce lo ignora en los tipos sin ascensor).
- *   - Modo grupo (`relaxedRule`) o vivienda (lo demás): `syncMode` lleva el
- *     bloque `[data-more-fields]` al desplegable `[data-more-filters]` («Más
- *     filtros») y pone los m² antes del precio, o los devuelve a la rejilla
- *     principal y oculta el desplegable. El servidor ya pinta el modo inicial.
+ *   - Lo opcional va siempre en el desplegable `[data-more-filters]` («Más
+ *     filtros»). Dormitorios (`[data-bedrooms-field]`) está entre lo
+ *     imprescindible en modo vivienda y dentro del desplegable en modo grupo
+ *     (`relaxedRule`): `syncMode` lo mueve. El servidor ya pinta el modo inicial.
  */
 (function () {
     'use strict';
@@ -325,52 +325,48 @@
     }
 
     // ¿Algún campo visible de «Más filtros» tiene valor? (el ascensor oculto no cuenta)
-    function moreFilled(fields) {
-        return Array.prototype.slice.call(fields.querySelectorAll('input, select')).some(function (field) {
+    function moreFilled(details) {
+        return Array.prototype.slice.call(details.querySelectorAll('input, select')).some(function (field) {
             return !field.closest('[data-elevator-field].hidden') && String(field.value || '').trim() !== '';
         });
     }
 
-    // Modo grupo / vivienda (D5-D7). Solo toca el DOM si el modo cambia: se llama en
-    // cada tecla y mover un campo con el foco lo haría perder; además así se respeta
-    // el desplegable tal como lo haya dejado el agente.
+    // Coloca los campos según los tipos marcados (F1-F3). Se llama en cada tecla: solo
+    // mueve Dormitorios si el modo cambia (moverlo con el foco dentro lo haría perder) y
+    // solo abre «Más filtros» si cambia lo que contiene; nunca lo cierra, para respetar
+    // cómo lo haya dejado el agente.
     function syncMode(root) {
-        var main = root.querySelector('[data-main-fields]');
-        var fields = root.querySelector('[data-more-fields]');
         var details = root.querySelector('[data-more-filters]');
-        var body = details && details.querySelector('[data-more-body]');
-        var price = root.querySelector('[data-price-fields]');
+        var body = root.querySelector('[data-more-body]');
+        var bedrooms = root.querySelector('[data-bedrooms-field]');
+        var bathrooms = root.querySelector('[data-bathrooms-field]');
         var m2 = root.querySelector('[data-m2-fields]');
-        if (!main || !fields || !body || !price || !m2) return;
+        if (!details || !body || !bedrooms || !bathrooms || !m2) return;
         var grouped = relaxedRule(root);
-        if (grouped === body.contains(fields)) return;
-        if (grouped) {
-            body.appendChild(fields);
-            main.insertBefore(m2, price);
-            details.open = moreFilled(fields);
-        } else {
-            main.insertBefore(fields, price);
-            main.insertBefore(m2, price.nextSibling);
-        }
-        details.classList.toggle('hidden', !grouped);
-        // A todo el ancho en un modo y en media fila en el otro, para no dejar huecos
-        Array.prototype.slice.call(root.querySelectorAll('[data-housing-wide], [data-grouped-wide]')).forEach(function (block) {
-            block.classList.toggle('sm:col-span-2', grouped === block.hasAttribute('data-grouped-wide'));
+        var lift = elevatorApplies(root);
+        var changed = grouped !== body.contains(bedrooms);
+        if (changed && grouped) body.insertBefore(bedrooms, body.firstChild);
+        if (changed && !grouped) m2.parentNode.insertBefore(bedrooms, m2);
+        // El campo Ascensor y su palabra en el título del desplegable
+        Array.prototype.slice.call(details.querySelectorAll('[data-elevator-field]')).forEach(function (el) {
+            if (el.classList.contains('hidden') === lift) changed = true;
+            el.classList.toggle('hidden', !lift);
         });
+        details.querySelector('[data-more-bedrooms]').classList.toggle('hidden', !grouped);
+        // Sin pareja en su fila, a todo el ancho: no quedan huecos
+        m2.classList.toggle('sm:col-span-2', !grouped);
+        bathrooms.classList.toggle('sm:col-span-2', !grouped && !lift);
+        if (changed && moreFilled(details)) details.open = true;
     }
 
     function profileRoot(el) {
         return el && el.closest ? el.closest('[data-profile-root]') : null;
     }
 
-    // Lo que depende de los tipos marcados: ascensor, modo del formulario y bloque de
-    // m² (visible y habilitado solo si algún tipo marcado es del grupo)
+    // Lo que depende de los tipos marcados: dormitorios y ascensor (syncMode) y bloque
+    // de m² (visible y habilitado solo si algún tipo marcado es del grupo)
     function syncTypes(root) {
         if (!root) return;
-        var lift = elevatorApplies(root);
-        Array.prototype.slice.call(root.querySelectorAll('[data-elevator-field]')).forEach(function (cell) {
-            cell.classList.toggle('hidden', !lift);
-        });
         syncMode(root);
         var applies = m2Applies(root);
         Array.prototype.slice.call(root.querySelectorAll('[data-m2-fields]')).forEach(function (block) {
@@ -633,7 +629,7 @@
         if (block && !m2Inverted(block)) showGroupError(block, 'data-m2-error', false);
     });
 
-    // Marcar o desmarcar un tipo cambia el ascensor, el modo del formulario y los m²
+    // Marcar o desmarcar un tipo cambia los dormitorios, el ascensor y los m²
     // (también sin mínimos); la regla de dormitorios y precio la cambia syncMinimums, que el listener
     // de `change` de abajo llama en los bloques con `data-search-profile`
     document.addEventListener('change', function (e) {
@@ -642,7 +638,7 @@
         syncTypes(profileRoot(target));
     });
 
-    // Un campo no válido dentro de «Más filtros» cerrado (p. ej. 25 dormitorios) no se
+    // Un campo no válido dentro de «Más filtros» cerrado (p. ej. 25 baños) no se
     // puede enfocar y el navegador cancelaría el envío sin decir nada: se abre antes
     document.addEventListener('invalid', function (e) {
         var details = e.target && e.target.closest ? e.target.closest('[data-more-filters]') : null;

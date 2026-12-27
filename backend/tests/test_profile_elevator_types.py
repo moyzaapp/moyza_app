@@ -4,8 +4,10 @@ Filtros del perfil según el tipo de inmueble (PLAN_PERFIL_FILTROS_POR_TIPO.md).
 - Ascensor (D3, D4): solo se evalúa en viviendas en altura
   (`PropertyTypeGroup.with_elevator`); casas y chalets pasan siempre. El select
   se ve solo con alguno de esos tipos marcado y, oculto, conserva su valor.
-- Modos del formulario (D5-D7): «grupo» (solo tipos sin dormitorios: m² y precio
-  a la vista y el resto en «Más filtros») y «vivienda» (todo como siempre).
+- Orden del formulario (fase 2, F1-F3): lo obligatorio a la vista («Lo
+  imprescindible») y lo opcional en «Más filtros», en los dos modos. Dormitorios
+  es obligatorio en «vivienda» y pasa a «Más filtros» en «grupo» (solo tipos sin
+  dormitorios).
 
     cd backend && python -m pytest tests/test_profile_elevator_types.py -q
 """
@@ -29,8 +31,8 @@ from tests.test_alert_search import (  # noqa: F401  (env es un fixture)
 )
 from tests.test_profile_location import _criteria
 
-MORE_FIELDS = ("min_bedrooms", "max_bedrooms", "min_bathrooms", "elevator", "garage", "terrace",
-               "garage_optional", "installment_sale")
+BEDROOMS = ("min_bedrooms", "max_bedrooms")
+MORE_FIELDS = ("min_bathrooms", "elevator", "garage", "terrace", "garage_optional", "installment_sale")
 
 
 # ---------------------------------------------------------------------------
@@ -120,45 +122,73 @@ def test_select_de_ascensor_segun_el_tipo(env, types, shown):
     assert '<option value="yes" selected>Con ascensor</option>' in select
 
 
-@pytest.mark.parametrize("types", [["Piso"], ["Casa"], ["Piso", "Solar"], []])
-def test_modo_vivienda_como_siempre(env, types):
+def _summary(body):
+    """Texto visible del título del desplegable (sin lo que va oculto)."""
+    text = re.search(r"<summary.*?<span>(.*?)<svg", body, re.S).group(1)
+    text = re.sub(r'<span[^>]* class="hidden">.*?</span>', "", text, flags=re.S)
+    return " ".join(re.sub(r"<[^>]+>", "", text).split())
+
+
+def _assert_layout(form, body, inside, title):
+    """Orden de todo el formulario, con `inside` dentro de «Más filtros»."""
+    assert _names(body) == list(inside)
+    essential = ["business_type", *(() if inside[:2] == BEDROOMS else BEDROOMS),
+                 "min_m2", "max_m2", "min_price", "max_price", "notes"]
+    order = [*essential, *inside, "fin_form"]
+    names = _names(form)
+    assert [n for n in names if n in order] == order            # cada campo, una sola vez
+    assert names.index("property_types") < names.index("business_type")
+    assert form.index("Lo imprescindible</h3>") < form.index("data-geo-cascade")
+    assert _summary(body) == title
+
+
+@pytest.mark.parametrize("types, title", [
+    (["Piso"], "Más filtros · baños, ascensor, garaje, terraza…"),
+    (["Piso", "Casa"], "Más filtros · baños, ascensor, garaje, terraza…"),
+    (["Piso", "Solar"], "Más filtros · baños, ascensor, garaje, terraza…"),
+    (["Casa"], "Más filtros · baños, garaje, terraza…"),
+    ([], "Más filtros · baños, garaje, terraza…"),
+])
+def test_modo_vivienda_dormitorios_fuera_del_desplegable(env, types, title):
     form = _form(env, types, max_bedrooms=3)
     tag, body = _details(form)
-    assert " hidden" in tag and not tag.strip().endswith("open")
-    assert _names(body) == []                                # sin campos dentro: van en la rejilla
-    names = _names(form)
-    order = ["business_type", *MORE_FIELDS, "min_price", "max_price", "min_m2", "max_m2", "notes"]
-    assert [n for n in names if n in order] == order
-    assert '<div class="grid grid-cols-2 gap-3" data-grouped-wide>' in form
+    # Los dormitorios guardados están a la vista: no abren el desplegable
+    assert "hidden" not in tag and not tag.strip().endswith("open")
+    _assert_layout(form, body, MORE_FIELDS, title)
+    # Sin Ascensor al lado, Baños ocupa la fila entera
+    wide = '<div data-bathrooms-field class="sm:col-span-2">' in body
+    assert wide is ("ascensor" not in title)
 
 
 @pytest.mark.parametrize("types", [["Solar"], ["Solar", "Local Com."], ["Garaje"]])
-def test_modo_grupo_m2_y_precio_y_el_resto_plegado(env, types):
+def test_modo_grupo_dormitorios_dentro_del_desplegable(env, types):
     form = _form(env, types)
     tag, body = _details(form)
     assert "hidden" not in tag and not tag.strip().endswith("open")
-    assert "Más filtros" in body and "· dormitorios, baños, garaje, terraza…" in body
-    assert _names(body) == list(MORE_FIELDS)
-    assert '<div class="grid grid-cols-2 gap-3 sm:col-span-2" data-grouped-wide>' in body
-    names = _names(form)
-    order = ["business_type", "min_m2", "max_m2", "min_price", "max_price", "notes", *MORE_FIELDS, "fin_form"]
-    assert [n for n in names if n in order] == order
+    _assert_layout(form, body, BEDROOMS + MORE_FIELDS, "Más filtros · dormitorios, baños, garaje, terraza…")
+    assert "<div data-bathrooms-field>" in body                 # en la fila de Dormitorios
 
 
+@pytest.mark.parametrize("types", [["Solar"], ["Casa"], ["Piso"]])
 @pytest.mark.parametrize("saved", [
-    dict(min_bedrooms=0), dict(max_bedrooms=2), dict(min_bathrooms=1), dict(garage=True), dict(terrace=True),
-    dict(garage_optional=True), dict(installment_sale=True),
+    dict(min_bathrooms=1), dict(garage=True), dict(terrace=True), dict(garage_optional=True),
+    dict(installment_sale=True),
 ])
-def test_modo_grupo_abierto_si_algo_tiene_valor(env, saved):
-    tag, _ = _details(_form(env, ["Solar"], **saved))
-    assert "hidden" not in tag and tag.strip().endswith("open")
+def test_desplegable_abierto_si_algo_tiene_valor(env, types, saved):
+    tag, _ = _details(_form(env, types, **saved))
+    assert tag.strip().endswith("open")
 
 
-def test_modo_grupo_el_ascensor_oculto_no_abre_el_desplegable(env):
-    """Se abriría sin que se viera ningún campo relleno."""
-    form = _form(env, ["Solar"], elevator=True)
-    tag, _ = _details(form)
-    assert not tag.strip().endswith("open") and "hidden" in _elevator_cell(form)
+@pytest.mark.parametrize("types, saved, opened", [
+    (["Solar"], dict(min_bedrooms=0), True), (["Solar"], dict(max_bedrooms=2), True),
+    (["Casa"], dict(min_bedrooms=2), False),
+    # El ascensor oculto no abre: se abriría sin que se viera ningún campo relleno
+    (["Piso"], dict(elevator=False), True), (["Casa"], dict(elevator=True), False),
+    (["Solar"], dict(elevator=True), False),
+])
+def test_desplegable_solo_cuenta_lo_que_se_ve_dentro(env, types, saved, opened):
+    tag, _ = _details(_form(env, types, **saved))
+    assert tag.strip().endswith("open") is opened
 
 
 def test_el_valor_oculto_del_ascensor_se_conserva_al_guardar(env):
@@ -173,6 +203,6 @@ def test_el_valor_oculto_del_ascensor_se_conserva_al_guardar(env):
 def test_js_filtros_por_tipo():
     source = (BACKEND / "app" / "static" / "js" / "search-profile.js").read_text(encoding="utf-8")
     for text in ("function elevatorApplies(root)", "hasAttribute('data-elevator')", "[data-elevator-field]",
-                 "function syncMode(root)", "[data-more-fields]", "[data-more-filters]", "[data-more-body]",
-                 "[data-price-fields]", "[data-housing-wide], [data-grouped-wide]", "details.open = moreFilled(fields)"):
+                 "function syncMode(root)", "[data-bedrooms-field]", "[data-bathrooms-field]", "[data-more-filters]",
+                 "[data-more-body]", "[data-more-bedrooms]", "if (changed && moreFilled(details)) details.open = true"):
         assert text in source, text
