@@ -356,6 +356,10 @@ def test_listado_de_propiedades_badge_y_filtro_para_el_admin(env):
     # La del CRM sin badge y con el modal de siempre; la off-market edita en Off-Market
     assert "Off-market" not in _row(html, env.crm.title, 300)
     assert f'href="/off-market/{env.prop.id}/edit"' in html
+    # Botones «Ver ficha comercial» y «Descargar ficha PDF» solo en la fila off-market
+    assert f'href="/properties/{env.prop.id}/sheet"' in html
+    assert f'href="/properties/{env.prop.id}/sheet.pdf"' in html
+    assert f'href="/properties/{env.crm.id}/sheet"' not in html
 
     filtered = _properties_html(env, env.admin, filtro="off_market")
     assert "Mostrando:" in filtered and "Off-market ·" in " ".join(filtered.split())
@@ -367,6 +371,7 @@ def test_filtro_off_market_para_el_agente(env):
     ana_html = _properties_html(env, env.users["ana"], filtro="off_market")
     assert f'href="/properties/{env.prop.id}"' in ana_html
     assert f'href="/properties/{env.crm.id}"' not in ana_html
+    assert f'href="/properties/{env.prop.id}/sheet"' in ana_html
     # El agente no edita una off-market: ni el modal ni el formulario
     assert f'href="/off-market/{env.prop.id}/edit"' not in ana_html
     # Bea no tiene ninguna suya: filtro activo, vacío, con su tarjeta

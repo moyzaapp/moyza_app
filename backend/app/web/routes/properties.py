@@ -12,7 +12,7 @@ from fastapi.responses import RedirectResponse
 
 from app.web.template_env import templates
 
-from sqlalchemy import or_, cast, Integer, case, func, null
+from sqlalchemy import and_, or_, cast, Integer, case, func, null
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session, joinedload
 
@@ -53,6 +53,8 @@ from app.services.company_scope import (
     scope_agents,
     scope_active_agents,
     scope_clients,
+    scope_off_market_any_company,
+    visitable_property_clause,
     get_property_in_company,
     get_agent_in_company,
     get_client_in_company,
@@ -227,8 +229,9 @@ def _public_url_field(form) -> tuple[dict, str | None]:
         return {}, str(exc)
 
 
-def _readonly_property_rows(query, search: str, include_address: bool = True) -> list[dict]:
-    """Filas de solo lectura para "Resto de propiedades" y "Propiedades de {otra empresa}".
+def _readonly_property_rows(query, search: str, include_address: bool = True,
+                            address_company_ids=None, visit_company_ids=None) -> list[dict]:
+    """Filas de solo lectura para "Resto de propiedades", "Propiedades de {otra empresa}" y "Off-market".
 
     Cada fila lleva `is_available` (False si `estado_inmueble` dice "No
     disponible") para la marca de la tabla: las pestañas enseñan toda la
@@ -243,6 +246,15 @@ def _readonly_property_rows(query, search: str, include_address: bool = True) ->
     carga `Property.address` (la fila lleva `address=None`) y la búsqueda por
     texto no mira la dirección, para que no se pueda adivinar buscándola
     (PLAN_CIERRES_MANUALES_Y_DIRECCIONES.md §2.2).
+
+    `address_company_ids` (pestaña "Off-market", que mezcla empresas) aplica
+    esa misma regla fila a fila: la calle sale, y se busca, solo en las
+    propiedades de esas empresas (PLAN_OFF_MARKET_PESTANA_AGENTES.md D3).
+
+    `visit_company_ids` (las empresas de la petición, en las pestañas con
+    propiedades de otras) añade `can_visit`: si `/visits/new/{id}` la admite
+    (`visitable_property_clause`: de otra empresa, solo las Activas). Sin él,
+    la fila no lo lleva y la tabla ofrece siempre la visita.
     """
     query = (
         query
@@ -255,17 +267,30 @@ def _readonly_property_rows(query, search: str, include_address: bool = True) ->
             Property.title.ilike(pattern),
             Property.city.ilike(pattern),
             Property.referencia.ilike(pattern),
+            # Las off-market no tienen `referencia` (PLAN_OFF_MARKET_PESTANA_AGENTES.md D7)
+            Property.off_market_ref.ilike(pattern),
         ]
         if include_address:
-            conditions.append(Property.address.ilike(pattern))
+            address_match = Property.address.ilike(pattern)
+            if address_company_ids is not None:
+                address_match = and_(Property.company_id.in_(address_company_ids), address_match)
+            conditions.append(address_match)
         query = query.filter(or_(*conditions))
 
-    address_column = Property.address if include_address else null().label("address")
+    if not include_address:
+        address_column = null().label("address")
+    elif address_company_ids is not None:
+        address_column = case(
+            (Property.company_id.in_(address_company_ids), Property.address), else_=None
+        ).label("address")
+    else:
+        address_column = Property.address
 
     rows = (
         query
         .with_entities(
             Property.id,
+            Property.company_id,
             Property.title,
             address_column,
             Property.city,
@@ -291,6 +316,8 @@ def _readonly_property_rows(query, search: str, include_address: bool = True) ->
             # Badges de las marcas manuales (PLAN_PROPIEDADES_MARCAS_GARAJE_CUOTAS.md D5)
             Property.garage_optional,
             Property.installment_sale,
+            *([visitable_property_clause(visit_company_ids).label("can_visit")]
+              if visit_company_ids is not None else []),
         )
         .order_by(Property.price.desc().nullslast(), Property.title.asc())
         .all()
@@ -483,6 +510,9 @@ async def properties_page(
         )
     elif tab == "phone_check":
         # "Consultar teléfono": visible para todos los roles
+        pass
+    elif tab == "off_market" and show_others_tab:
+        # "Off-market": solo agentes; el admin tiene la sección Off-Market
         pass
     else:
         tab = "others" if (tab == "others" and show_others_tab) else "mine"
@@ -728,7 +758,31 @@ async def properties_page(
                 other_company_base,
                 search,
                 include_address=readonly_address_visible,
+                visit_company_ids=company_ids,
             )
+
+    # "Off-market" (solo agentes, PLAN_OFF_MARKET_PESTANA_AGENTES.md): las que
+    # están en cartera de todas las empresas activas, también las suyas como
+    # captador. La calle, solo en las empresas que puede usar (misma regla que
+    # "Propiedades de {otra empresa}"). El título abre la ficha completa en las
+    # de trabajo, donde `property_detail` la encuentra, y la ficha comercial
+    # (`/sheet`, routes/property_sheet.py) en las demás.
+    off_market_tab_count = 0
+    if show_others_tab:
+        off_market_base = scope_off_market_any_company(db.query(Property)).filter(in_portfolio)
+        off_market_tab_count = off_market_base.count()
+
+        if tab == "off_market":
+            allowed_ids = {c.id for c in get_allowed_companies_from_request(request)}
+            company_names = {c.id: c.name for c in db.query(Company).filter(Company.is_active.is_(True))}
+            readonly_address_visible = allowed_ids.issuperset(company_names)
+            other_properties = _readonly_property_rows(
+                off_market_base, search, address_company_ids=allowed_ids, visit_company_ids=company_ids
+            )
+            for row in other_properties:
+                row["company_name"] = company_names.get(row["company_id"])
+                row["address_visible"] = row["company_id"] in allowed_ids
+                row["detail_url"] = f"/properties/{row['id']}" + ("" if row["company_id"] in company_ids else "/sheet")
 
     return templates.TemplateResponse(
         request=request,
@@ -756,6 +810,7 @@ async def properties_page(
             "show_others_tab": show_others_tab,
             "other_properties": other_properties,
             "other_count": other_count,
+            "off_market_tab_count": off_market_tab_count,
             "is_admin": admin_view,
             "company_name": company.name,
             "other_company_tabs": other_company_tabs,
@@ -1287,6 +1342,8 @@ def _off_market_block(prop, admin_view: bool, flash_messages=None) -> dict:
         "files_url": f"/properties/{prop.id}/files",
         # Ficha comercial en PDF (fase 4b, web/routes/property_sheet.py): admin y agente
         "sheet_url": f"/properties/{prop.id}/sheet.pdf",
+        # La misma ficha como página: vista previa de lo que recibe el comprador
+        "sheet_page_url": f"/properties/{prop.id}/sheet",
         "photos": photos,
         "cover": cover,
         # Documentos solo para el admin por ahora (decisión del usuario 2026-12-18),

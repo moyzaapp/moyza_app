@@ -29,8 +29,10 @@ PLAN_SUGERENCIAS_MULTIEMPRESA.md): las sugerencias del perfil del comprador
 una propiedad a una alerta (`routes/alerts.py::_linkable_property`) NO pasan
 por estos filtros de propiedades; tampoco el selector y el alta de visitas
 (`get_visitable_property`, PLAN_VISITAS_OTRA_EMPRESA.md: una visita se puede
-registrar a una propiedad de cualquier empresa). No añadir más sin decisión
-explícita.
+registrar a una propiedad de cualquier empresa); ni la pestaña «Off-market» de
+los agentes y su ficha comercial, PDF y HTML (`scope_off_market_any_company`,
+PLAN_OFF_MARKET_PESTANA_AGENTES.md: sin propietario y con la calle solo en sus
+empresas). No añadir más sin decisión explícita.
 """
 from typing import Union
 
@@ -38,6 +40,7 @@ from sqlalchemy import and_
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from app.core.constants import PropertySource
 from app.core.constants import VisitStatus
 from app.models.agent import Agent
 from app.models.buyer import Buyer
@@ -81,6 +84,19 @@ def company_contains(company_id: CompanyIds, value) -> bool:
 
 def scope_properties(query, company_id: CompanyIds):
     return query.filter(company_match(Property.company_id, company_id))
+
+
+def scope_off_market_any_company(query):
+    """Propiedades off-market de cualquier empresa activa, sin filtrar por estado.
+
+    Excepción consciente al alcance por empresa (cabecera del módulo), solo para
+    agentes: la pestaña «Off-market» de Propiedades y la ficha comercial en PDF
+    y HTML, con sus fotos (PLAN_OFF_MARKET_PESTANA_AGENTES.md D2, D5, F1).
+    """
+    return query.filter(
+        Property.source == PropertySource.OFF_MARKET,
+        Property.company.has(Company.is_active.is_(True)),
+    )
 
 
 def scope_buyers(query, company_id: CompanyIds):

@@ -529,26 +529,7 @@ Detalle Propiedad
 {% set doc_count = om.documents | length %}
 {% set photos_full = photo_count >= om.max_photos %}
 {% set docs_full = doc_count >= om.max_documents %}
-{#
-  Clases que no están en el tailwind.css compilado en local (no se recompila):
-  rejilla de 3/4/6 columnas, aspect-square, object-cover, alturas de la portada
-  y el visor. Prefijo om- para que no choquen con nada.
-#}
-<style>
-    .om-photo-grid { display: grid; gap: .75rem; grid-template-columns: repeat(3, minmax(0, 1fr)); }
-    .om-photo-grid-admin { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    @media (min-width: 640px) { .om-photo-grid, .om-photo-grid-admin { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
-    @media (min-width: 1024px) { .om-photo-grid, .om-photo-grid-admin { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
-    .om-square { aspect-ratio: 1 / 1; }
-    .om-fit-cover { object-fit: cover; }
-    .om-hero { height: 14rem; }
-    @media (min-width: 640px) { .om-hero { height: 20rem; } }
-    @media (min-width: 1024px) { .om-hero { height: 24rem; } }
-    .om-viewer-stage { padding: 0 .5rem 1rem; }
-    @media (min-width: 640px) { .om-viewer-stage { padding: 0 4.5rem 1rem; } }
-    .om-viewer-btn { background-color: rgb(31 41 55 / .85); }
-    .om-viewer-btn:hover { background-color: rgb(55 65 81); }
-</style>
+{% include 'properties/_photo_styles.html' %}
 <section class="bg-white rounded-2xl border border-gray-200 mb-6 sm:mb-8" aria-labelledby="offMarketTitle" id="off-market" style="scroll-margin-top: 5rem;">
     <header class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 px-4 sm:px-6 py-4 border-b border-gray-200">
         <div class="min-w-0">
@@ -558,10 +539,14 @@ Detalle Propiedad
             <p class="text-sm text-gray-500 mt-0.5">Inmueble fuera del CRM, dado de alta en la app</p>
         </div>
         <div class="flex flex-col sm:items-end gap-2">
-        <div class="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
+        <div class="flex flex-col sm:flex-row sm:flex-wrap sm:justify-end gap-2 w-full sm:w-auto">
             {# Ficha comercial en PDF (fase 4b): admin y agente; se genera al descargar #}
             {% call ui.button("Descargar ficha PDF", "primary", href=om.sheet_url, full_mobile=True, attrs=('download' ~ (' aria-describedby="offMarketSheetNoPhotos"' if not photo_count else ''))) %}
             <svg class="w-5 h-5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3"/></svg>
+            {% endcall %}
+            {# La misma ficha en pantalla: vista previa de lo que recibe el comprador (PLAN_OFF_MARKET_PESTANA_AGENTES.md F5) #}
+            {% call ui.button("Ver ficha comercial", "secondary", href=om.sheet_page_url, full_mobile=True) %}
+            <svg class="w-5 h-5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M2.036 12.322a1.012 1.012 0 0 1 0-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178Z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z"/></svg>
             {% endcall %}
             {% if om.can_manage_files %}
             {% call ui.button("Subir fotos", "secondary", full_mobile=True, attrs=('data-file-trigger="offMarketPhotoInput"' ~ (' disabled title="Ya hay ' ~ om.max_photos ~ ' fotos, el máximo"' if photos_full else ''))) %}
@@ -798,31 +783,10 @@ Detalle Propiedad
     </div>
 </section>
 
-{# Visor de fotos: anterior / siguiente (flechas del teclado y deslizar), Esc o la X cierran (UI.openModal) #}
 {% if om.photos %}
-<div id="photoViewer" class="fixed inset-0 z-50 hidden !mt-0" role="dialog" aria-modal="true" aria-labelledby="photoViewerTitle" aria-hidden="true">
-    <div class="absolute inset-0 bg-gray-900" data-modal-close></div>
-    <div class="relative h-full flex flex-col outline-none" data-modal-panel tabindex="-1">
-        <header class="shrink-0 flex items-center justify-between gap-3 px-4 py-3 text-white">
-            <h2 id="photoViewerTitle" class="text-sm font-medium">Ref. {{ om.reference }} · <span id="photoViewerCounter">1 de {{ photo_count }}</span></h2>
-            <button type="button" data-modal-close aria-label="Cerrar"
-                    class="w-10 h-10 -mr-2 rounded-lg text-white hover:bg-gray-800 focus:outline-none focus-visible:ring-2 flex items-center justify-center shrink-0">
-                <svg class="w-6 h-6" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12"/></svg>
-            </button>
-        </header>
-        <div class="relative flex-1 min-h-0 flex items-center justify-center om-viewer-stage" data-viewer-stage>
-            <img id="photoViewerImage" src="" alt="" class="max-w-full object-contain select-none" style="max-height: 100%;">
-            <button type="button" id="photoViewerPrev" aria-label="Foto anterior"
-                    class="absolute left-0 top-1/2 -translate-y-1/2 w-12 h-12 rounded-full om-viewer-btn text-white flex items-center justify-center focus:outline-none focus-visible:ring-2" style="margin-left: .5rem;">
-                <svg class="w-6 h-6" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 19.5 8.25 12l7.5-7.5"/></svg>
-            </button>
-            <button type="button" id="photoViewerNext" aria-label="Foto siguiente"
-                    class="absolute right-0 top-1/2 -translate-y-1/2 w-12 h-12 rounded-full om-viewer-btn text-white flex items-center justify-center focus:outline-none focus-visible:ring-2" style="margin-right: .5rem;">
-                <svg class="w-6 h-6" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="m8.25 4.5 7.5 7.5-7.5 7.5"/></svg>
-            </button>
-        </div>
-    </div>
-</div>
+{% set viewer_reference = om.reference %}
+{% set viewer_count = photo_count %}
+{% include 'properties/_photo_viewer.html' %}
 {% endif %}
 
 {% if om.can_manage_files %}

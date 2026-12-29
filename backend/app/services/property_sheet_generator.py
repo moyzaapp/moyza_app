@@ -120,6 +120,17 @@ LEGAL_PRICE_RENT = (
 def legal_price_note(prop) -> str:
     return LEGAL_PRICE_RENT if prop.business_type == BusinessType.ALQUILER else LEGAL_PRICE_SALE
 
+
+def legal_text(prop, brand, now) -> str:
+    """Pie legal completo, el mismo en el PDF y en la ficha HTML (`now` en UTC naive)."""
+    text = LEGAL_TEXT.format(
+        price_note=legal_price_note(prop),
+        legal_name=brand.legal_name, tax_id=brand.tax_id, fiscal_address=brand.fiscal_address,
+        phone=brand.phone, ref=sheet_reference(prop), generated=fmt_madrid(now, "%d/%m/%Y a las %H:%M"),
+    )
+    return f"{text} {LEGAL_EXTRA}" if LEGAL_EXTRA else text
+
+
 CONFIDENTIAL_TEXT = "DOCUMENTO CONFIDENCIAL"
 NO_PHOTOS_TEXT = "Fotografías disponibles bajo petición"
 ENERGY_MISSING_TEXT = "Pendiente de aportar"
@@ -771,15 +782,7 @@ class _Sheet:
         return box
 
     def legal_paragraph(self):
-        brand = self.brand
-        text = LEGAL_TEXT.format(
-            price_note=legal_price_note(self.prop),
-            legal_name=brand.legal_name, tax_id=brand.tax_id, fiscal_address=brand.fiscal_address,
-            phone=brand.phone, ref=self.ref, generated=fmt_madrid(self.now, "%d/%m/%Y a las %H:%M"),
-        )
-        if LEGAL_EXTRA:
-            text = f"{text} {LEGAL_EXTRA}"
-        return self.p(escape(text), self.s_legal)
+        return self.p(escape(legal_text(self.prop, self.brand, self.now)), self.s_legal)
 
     def energy_box(self, width):
         value = self.energy_value()

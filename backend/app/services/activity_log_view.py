@@ -180,6 +180,7 @@ _RULES = [
     ("POST", r"/properties/(\d+)/files/reorder", "Propiedades Off-Market", "Reordenó las fotos de una propiedad off-market"),
     # Ficha comercial en PDF (fase 4b, web/routes/property_sheet.py), admin y agente
     ("GET", r"/properties/(\d+)/sheet\.pdf", "Propiedades Off-Market", "Descargó la ficha PDF de una propiedad off-market"),
+    ("GET", r"/properties/(\d+)/sheet", "Propiedades Off-Market", "Abrió la ficha comercial de una propiedad off-market"),
 
     ("GET", r"/clients", "Clientes", "Abrió el listado de clientes"),
     ("POST", r"/clients/create", "Clientes", "Creó un cliente"),
@@ -257,7 +258,7 @@ _DETAIL_LINKS = (
     (re.compile(r"/buyers/(\d+)"), "/buyers/{}"),
     (re.compile(r"/properties/(\d+)"), "/properties/{}"),
     (re.compile(r"/off-market/(\d+)/edit"), "/properties/{}"),
-    (re.compile(r"/properties/(\d+)/sheet\.pdf"), "/properties/{}"),
+    (re.compile(r"/properties/(\d+)/sheet(?:\.pdf)?"), "/properties/{}"),
 )
 
 

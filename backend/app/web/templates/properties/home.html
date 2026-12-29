@@ -277,6 +277,10 @@ Propiedades
 {% for oc in other_company_tabs %}
 {% set ns.items = ns.items + [("other_company:" ~ oc.id, "Propiedades de " ~ oc.name, "/properties?tab=other_company&company_id=" ~ oc.id, oc.count)] %}
 {% endfor %}
+{# «Off-market» de todas las inmobiliarias: solo agentes (PLAN_OFF_MARKET_PESTANA_AGENTES.md D1) #}
+{% if show_others_tab %}
+{% set ns.items = ns.items + [("off_market", "Off-market", "/properties?tab=off_market", off_market_tab_count)] %}
+{% endif %}
 {% set ns.items = ns.items + [("phone_check", "Consultar teléfono", "/properties?tab=phone_check", none)] %}
 {% if tab == 'other_company' %}
 {% set current_tab = "other_company:" ~ selected_other_company.id %}
@@ -321,6 +325,19 @@ Propiedades
 {% set readonly_company_id = selected_other_company.id %}
 {% set readonly_tab_href = "/properties?tab=other_company&company_id=" ~ selected_other_company.id %}
 {% set readonly_empty_text = "No hay propiedades en cartera en " ~ selected_other_company.name %}
+{% include 'properties/table_others.html' %}
+
+{% elif tab == 'off_market' %}
+
+<div class="mb-6">
+    {{ ui.banner("Inmuebles off-market de todas las inmobiliarias.", tone="blue", text="No están en el CRM ni en la web: envía la ficha PDF al interesado.") }}
+</div>
+
+{% set readonly_tab = "off_market" %}
+{% set readonly_tab_href = "/properties?tab=off_market" %}
+{% set readonly_empty_text = "No hay propiedades off-market en cartera" %}
+{% set show_company = true %}
+{% set show_sheet = true %}
 {% include 'properties/table_others.html' %}
 
 {% else %}
