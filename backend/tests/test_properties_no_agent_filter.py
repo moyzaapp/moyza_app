@@ -125,7 +125,8 @@ def _card_count(html):
     start = html.find(CARD_HREF)
     if start < 0:
         return None
-    match = re.search(r"<h2[^>]*>\s*(\d+)\s*</h2>", html[start:start + 3000])
+    # La ficha de filtro pinta el número en un <span> con tabular-nums (2026-12-29)
+    match = re.search(r'<span class="[^"]*tabular-nums[^"]*">\s*(\d+)\s*</span>', html[start:start + 3000])
     return int(match.group(1)) if match else None
 
 
@@ -146,7 +147,7 @@ def test_filtro_sin_agente_lista_solo_las_de_la_empresa_activa(env):
     assert "PYTEST-SINAG Archivada sin agente" not in html
     assert "PYTEST-SINAG Sin agente MOES" not in html
     # Tarjeta marcada, etiqueta del filtro y «Quitar filtro»
-    assert "bg-amber-50 border-amber-300" in html
+    assert "bg-amber-50 border-amber-500 ring-2 ring-amber-100" in html
     assert re.search(r"Sin agente\s*·\s*1\b", html)
     assert "Quitar filtro" in html
     assert 'name="filtro" value="sin_agente"' in html
