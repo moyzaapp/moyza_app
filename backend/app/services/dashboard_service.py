@@ -696,7 +696,7 @@ class DashboardService:
                 company_match(Property.company_id, self._company_scope()),
                 Property.agent_id == agent.id,
                 Property.status == PropertyStatus.ACTIVE,
-                Property.available_clause(),
+                Property.in_market_clause(),
                 # Las recién captadas aún no han tenido tiempo de recibir visitas
                 (Property.market_entry_date.is_(None)) | (Property.market_entry_date < cutoff),
                 ~recent_visit,

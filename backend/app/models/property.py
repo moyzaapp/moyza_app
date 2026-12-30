@@ -11,6 +11,7 @@ from sqlalchemy import Date
 from sqlalchemy import DateTime
 from sqlalchemy import Boolean
 from sqlalchemy import Index
+from sqlalchemy import and_
 from sqlalchemy import func
 from sqlalchemy import or_
 
@@ -254,9 +255,8 @@ class Property(Base):
     # -----------------------------------------------------------------
     # Disponibilidad: una propiedad es "No disponible" cuando su
     # estado_inmueble (texto libre) dice "No disponible", sin importar
-    # mayúsculas ni espacios. Por ahora las selecciones de trabajo
-    # (visitas, alertas, informes, envíos automáticos) solo usan las
-    # disponibles.
+    # mayúsculas ni espacios. Se sigue pudiendo visitar y proponer con su
+    # aviso; las selecciones de trabajo la excluyen (`in_market_clause`).
     # -----------------------------------------------------------------
 
     NOT_AVAILABLE_STATE = "no disponible"
@@ -274,6 +274,53 @@ class Property(Base):
     @property
     def is_available(self):
         return (self.estado_inmueble or "").strip().lower() != self.NOT_AVAILABLE_STATE
+
+    # -----------------------------------------------------------------
+    # Reservada (PLAN_PROPIEDADES_RESERVADAS.md): dos vías y ninguna se
+    # pierde (D2). El CRM manda «Reservado» en estado_inmueble (el status
+    # sigue en Activa) y el admin puede poner a mano el estado comercial
+    # `status` = Reservada. `is_available` no cambia (D5): solo dice si la
+    # propiedad está marcada "No disponible".
+    # -----------------------------------------------------------------
+
+    RESERVED_STATE = "reservado"
+
+    @classmethod
+    def reserved_state_clause(cls):
+        """Condición SQL: el CRM la da por reservada (estado_inmueble «Reservado»).
+
+        Con `coalesce` para que negarla (`~`) no pierda las que no tienen
+        estado_inmueble: en SQL, NOT NULL sigue siendo NULL.
+        """
+        return func.lower(func.trim(func.coalesce(cls.estado_inmueble, ""))) == cls.RESERVED_STATE
+
+    @classmethod
+    def reserved_clause(cls):
+        """Condición SQL: reservada por el CRM o a mano (`status` Reservada, D2)."""
+        return or_(cls.reserved_state_clause(), cls.status == PropertyStatus.RESERVED)
+
+    @classmethod
+    def in_market_clause(cls):
+        """Condición SQL: ni No disponible ni reservada por ninguna de las dos vías.
+
+        Es la de «Activas» y la de las selecciones de trabajo (informes
+        automáticos, selector de informes y «sin actividad», D4). Mira también
+        el `status` porque el selector de informes no filtra por él.
+        """
+        return and_(
+            cls.available_clause(),
+            ~cls.reserved_state_clause(),
+            or_(cls.status.is_(None), cls.status != PropertyStatus.RESERVED),
+        )
+
+    @classmethod
+    def is_reserved_state(cls, estado_inmueble, status) -> bool:
+        """`reserved_clause` en Python, para filas sueltas que no son un `Property`."""
+        return (estado_inmueble or "").strip().lower() == cls.RESERVED_STATE or status == PropertyStatus.RESERVED
+
+    @property
+    def is_reserved(self) -> bool:
+        return self.is_reserved_state(self.estado_inmueble, self.status)
 
     # -----------------------------------------------------------------
     # Provincia (PLAN_PERFIL_UBICACION.md): no hay columna; se deduce de

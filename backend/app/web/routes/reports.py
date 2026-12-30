@@ -56,11 +56,12 @@ async def reports_page(
     # Todo dentro de las empresas de trabajo.
     # Si es admin, mostrar todos los informes y propiedades
     # Si es agente, mostrar solo informes de sus propiedades
-    # El selector para subir informes solo ofrece propiedades disponibles;
+    # El selector para subir informes solo ofrece propiedades disponibles
+    # y sin reservar (PLAN_PROPIEDADES_RESERVADAS.md D4);
     # el listado de informes ya subidos se mantiene completo.
     reports_query = scope_reports(db.query(Report), company_ids)
     properties_query = scope_properties(
-        db.query(Property).filter(Property.available_clause()),
+        db.query(Property).filter(Property.in_market_clause()),
         company_ids
     )
 

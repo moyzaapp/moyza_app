@@ -9,7 +9,8 @@
   cualquier propiedad de cualquier empresa (PLAN_VISITAS_OTRA_EMPRESA.md,
   fase B). Las filas son toda la cartera (Activa, Reservada y Pausada, también
   las No disponibles; PLAN_CARTERA_COMPLETA_LISTADO.md D3): badge de estado y
-  marca "No disponible" (`is_available` de la fila).
+  marcas "No disponible" (`is_available` de la fila) y "Reservada" (`is_reserved`,
+  si el badge de estado no lo dice ya; PLAN_PROPIEDADES_RESERVADAS.md).
 
   Sin readonly_address_visible (propiedades de una empresa a la que el
   usuario no pertenece) las filas llegan sin calle (address = None) y la
@@ -214,6 +215,7 @@
                     {% set status_tone = {'Activa': 'green', 'Reservada': 'blue', 'Pausada': 'amber', 'Vendida': 'red'}.get(property.status, 'gray') %}
                     <div class="flex flex-wrap items-center gap-1.5">
                         {{ ui.badge(property.status or '-', status_tone, dot=True, extra="whitespace-nowrap") }}
+                        {% if property.is_reserved is defined and property.is_reserved and property.status != 'Reservada' %}{{ ui.badge("Reservada", "blue", extra="whitespace-nowrap") }}{% endif %}
                         {% if property.is_available is defined and not property.is_available %}{{ ui.badge("No disponible", "red", extra="whitespace-nowrap") }}{% endif %}
                     </div>
                 </td>
