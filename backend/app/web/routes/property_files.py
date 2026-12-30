@@ -8,6 +8,9 @@ puede verlos.
   una foto): quien puede abrir la ficha, con la misma regla que
   `property_detail` (`get_property_in_company` con las empresas de la
   petición: el admin, la activa; el agente con vista unificada, las suyas).
+  Un agente ve también las fotos de una off-market no archivada de otra
+  empresa: son las de su ficha comercial (`sheet_property_for`,
+  PLAN_OFF_MARKET_PESTANA_AGENTES.md F1).
   Fotos `inline`; documentos como descarga (`attachment`) con su nombre
   original y, por ahora, solo para el admin (un agente recibe 404).
 - `POST /properties/{id}/files` (campo `kind` photo|document, `files` múltiple),
@@ -45,6 +48,7 @@ from app.web.dependencies.auth import deny_if_not_admin
 from app.web.dependencies.auth import is_admin
 from app.web.dependencies.company import get_active_company
 from app.web.dependencies.company import get_company_ids
+from app.web.routes.property_sheet import sheet_property_for
 from app.web.utils.flash import set_flash
 
 router = APIRouter()
@@ -98,8 +102,10 @@ async def property_file(
     size: str = Query(default=""),
     db: Session = Depends(get_db),
 ):
-    prop = get_property_in_company(db, property_id, get_company_ids(request))
-    if prop is None or not prop.is_off_market:
+    user = getattr(request.state, "user", None)
+    company_ids = get_company_ids(request)
+    prop = sheet_property_for(db, property_id, company_ids, user)
+    if prop is None:
         return _not_found()
     file = files_service.get_file(db, prop.id, file_id)
     if file is None:
@@ -109,7 +115,7 @@ async def property_file(
     # Los documentos (nota simple, contrato, DNI…) son solo del admin por ahora
     # (decisión del usuario 2026-12-18, PLAN_PROPIEDADES_OFF_MARKET.md fase 3):
     # para un agente no existen, como el encargo (D8)
-    if not is_photo and not is_admin(getattr(request.state, "user", None)):
+    if not is_photo and not is_admin(user):
         return _not_found()
     relative = file.thumb_path if (is_photo and size == "thumb" and file.thumb_path) else file.stored_path
     path = storage.absolute_path(relative)
@@ -122,6 +128,9 @@ async def property_file(
     if is_photo:
         # Siempre JPEG tras procesarla: el nombre lleva .jpg aunque se subiera un PNG
         filename = f"{Path(file.original_name).stem or 'foto'}.jpg"
+        if prop.company_id not in company_ids:
+            # De otra empresa: el nombre original puede llevar la calle o al propietario
+            filename = f"foto-{file.id}.jpg"
         return FileResponse(path, media_type="image/jpeg", filename=filename,
                             content_disposition_type="inline", headers=headers)
     return FileResponse(path, media_type=file.content_type, filename=file.original_name,

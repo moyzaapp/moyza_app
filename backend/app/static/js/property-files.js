@@ -17,7 +17,8 @@
 (function () {
     'use strict';
 
-    var root = document.getElementById('off-market');
+    // La ficha completa (#off-market) o la ficha comercial ([data-photo-root]), que solo usa el visor
+    var root = document.getElementById('off-market') || document.querySelector('[data-photo-root]');
     if (!root) return;
 
     function show(el, on) { if (el) el.classList.toggle('hidden', !on); }

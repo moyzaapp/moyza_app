@@ -11,7 +11,8 @@ contra PostgreSQL dentro de una transacción externa que se deshace al terminar
 - PDF real: con y sin fotos (empieza por %PDF, 1 o 2 páginas según la variante), contacto
   según quién descarga, sin calle, CP, propietario, honorarios, notas internas ni la
   palabra «off-market» / «no publicado» en el texto (decisión 17), certificado.
-- Permisos: agente de otra empresa y propiedad del CRM → 404.
+- Permisos: admin de otra empresa y propiedad del CRM → 404; el agente de otra empresa
+  la descarga (PLAN_OFF_MARKET_PESTANA_AGENTES.md D5).
 
 El contenedor no trae pypdf: el texto se saca de los flujos del PDF (`_pdf_text`) y las
 páginas se cuentan por `/Type /Page`; si pypdf estuviera instalado, se usa.
@@ -375,11 +376,20 @@ def test_certificado_en_tramite_y_vacio(env):
     assert "Pendiente de aportar" in _pdf_text(_download(env).body)
 
 
-def test_agente_de_otra_empresa_y_crm_dan_404(env):
-    response = _download(env, user=env.users["carla"], company=env.moes)
-    assert response.status_code == 404
+def test_admin_de_otra_empresa_y_crm_dan_404(env):
+    assert _download(env, company=env.moes).status_code == 404
     assert _download(env, prop=env.crm).status_code == 404
+    assert _download(env, user=env.users["carla"], company=env.moes, prop=env.crm).status_code == 404
     assert _download(env, user=env.users["ana"]).status_code == 200
+
+
+def test_agente_de_otra_empresa_la_descarga_con_su_contacto(env):
+    # Pestaña «Off-market» de los agentes (PLAN_OFF_MARKET_PESTANA_AGENTES.md D5)
+    response = _download(env, user=env.users["carla"], company=env.moes)
+    assert response.status_code == 200
+    text = _pdf_text(response.body)
+    assert env.agents["carla"].name in text and env.agents["ana"].name not in text
+    _assert_confidential(text)
 
 
 def test_propiedad_sin_detalles_se_genera(env):

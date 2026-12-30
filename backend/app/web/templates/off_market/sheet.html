@@ -1,0 +1,212 @@
+{% extends 'base.html' %}
+{% import "components/ui_macros.html" as ui %}
+{#
+  Ficha comercial en HTML (PLAN_OFF_MARKET_PESTANA_AGENTES.md §7): el contenido del PDF
+  en una página de la app. Llega a esta pantalla un agente que abre la propiedad de otra
+  inmobiliaria, y cualquiera que pulse «Ver ficha comercial» en la ficha completa.
+
+  Variables: sheet (`sheet_context` de routes/property_sheet.py: solo lo que ve un
+  comprador), detail_url (ficha completa, o None si es de otra empresa), visit_url (None
+  si no se puede registrar una visita) y status.
+
+  Como el PDF, NO dice en ningún sitio que el inmueble está fuera del CRM o sin publicar
+  (decisión del usuario 2026-12-18): tampoco en ids, clases ni textos alternativos.
+#}
+{% set brand = sheet.brand %}
+{% set photo_count = sheet.photos | length %}
+{% set icon_attrs = 'aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"' | safe %}
+
+{% macro data_rows(rows) -%}
+{% for label, value in rows %}
+<div class="flex items-start justify-between gap-4 py-2">
+    <dt class="text-sm text-gray-500">{{ label }}</dt>
+    <dd class="text-sm font-medium text-gray-900 text-right break-words min-w-0">{{ value }}</dd>
+</div>
+{% endfor %}
+{%- endmacro %}
+
+{% block title %}
+Ficha comercial {{ sheet.reference }}
+{% endblock %}
+
+{% block content %}
+{% include 'properties/_photo_styles.html' %}
+
+<div class="max-w-7xl mx-auto space-y-6" data-photo-root>
+
+    <div>
+        {% if detail_url %}
+        <a href="{{ detail_url }}" class="text-sm text-gray-500 hover:text-gray-700 inline-flex items-center gap-1">← Volver a la ficha de la propiedad</a>
+        {% else %}
+        <a href="/properties?tab=off_market" class="text-sm text-gray-500 hover:text-gray-700 inline-flex items-center gap-1">← Volver a Propiedades</a>
+        {% endif %}
+
+        <div class="mt-2 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
+            <div class="min-w-0">
+                <p class="text-xs font-semibold uppercase tracking-wide text-gray-500">Ficha comercial · Ref. {{ sheet.reference }}</p>
+                <h1 class="mt-1 text-2xl sm:text-3xl font-bold text-gray-900 break-words">{{ sheet.headline }}</h1>
+                {% if sheet.location %}
+                <p class="mt-1 text-sm text-gray-500 break-words">{{ sheet.location | join(' · ') }}</p>
+                {% endif %}
+                {% if sheet.price %}
+                <p class="mt-3 flex flex-wrap items-baseline gap-x-2">
+                    <span class="text-2xl sm:text-3xl font-bold tabular-nums text-gray-900">{{ sheet.price }}</span>
+                    {% if sheet.price_per_m2 %}<span class="text-sm text-gray-500">{{ sheet.price_per_m2 }}</span>{% endif %}
+                </p>
+                {% endif %}
+            </div>
+            <div class="flex flex-col sm:flex-row gap-3 shrink-0">
+                {% call ui.button("Descargar ficha PDF", "primary", href=sheet.pdf_url, full_mobile=True, attrs="download") %}
+                <svg class="w-5 h-5" {{ icon_attrs }}><path d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3"/></svg>
+                {% endcall %}
+                {% if visit_url %}
+                {% call ui.button("Registrar visita", "secondary", href=visit_url, full_mobile=True) %}
+                <svg class="w-5 h-5" {{ icon_attrs }}><path d="M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0 0 1 2.25-2.25h13.5A2.25 2.25 0 0 1 21 7.5v11.25m-18 0A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75m-18 0v-7.5A2.25 2.25 0 0 1 5.25 9h13.5A2.25 2.25 0 0 1 21 11.25v7.5M12 12.75v4.5m2.25-2.25h-4.5"/></svg>
+                {% endcall %}
+                {% endif %}
+            </div>
+        </div>
+    </div>
+
+    {# Aviso para el agente (no va en el PDF). Sin botón de visita, dice por qué falta #}
+    {% if detail_url %}
+    {{ ui.banner("Vista previa de la ficha comercial.", tone="blue", text="Es lo que recibe el interesado en el PDF. La gestión se hace en la ficha de la propiedad.") }}
+    {% else %}
+    {{ ui.banner("Inmueble de " ~ brand.name ~ ".", tone="blue", text="Esta es la ficha que puedes enviar al interesado; la gestión la lleva " ~ brand.name ~ "." ~ ("" if visit_url else " Está en estado «" ~ status ~ "»: ahora no se pueden registrar visitas.")) }}
+    {% endif %}
+
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+
+        <div class="lg:col-span-2 space-y-6 min-w-0">
+
+            {# ------------------------------------------------------ Fotos #}
+            <section class="bg-white rounded-2xl border border-gray-200 p-4 sm:p-6" aria-label="Fotografías">
+                {% if sheet.cover %}
+                <button type="button" class="relative block w-full overflow-hidden rounded-xl bg-gray-100 focus:outline-none focus-visible:ring-2"
+                        data-viewer-open="{{ sheet.cover.id }}" aria-label="Ver la foto principal a pantalla completa">
+                    <img src="{{ sheet.cover.url }}" alt="Foto principal de {{ sheet.headline }}" class="w-full om-hero om-fit-cover" decoding="async">
+                </button>
+                {# Con una sola foto la rejilla solo la repetiría: se queda para el visor, sin pintarse #}
+                <ol class="{{ 'mt-3 om-photo-grid' if photo_count > 1 else 'hidden' }}" aria-label="Todas las fotografías">
+                    {% for photo in sheet.photos %}
+                    <li class="min-w-0" data-photo-id="{{ photo.id }}" data-full="{{ photo.url }}" data-alt="Foto {{ loop.index }} de {{ sheet.headline }}">
+                        <button type="button" class="relative block w-full overflow-hidden rounded-lg bg-gray-100 om-square focus:outline-none focus-visible:ring-2"
+                                data-viewer-open="{{ photo.id }}" aria-label="Ver foto {{ loop.index }}">
+                            <img src="{{ photo.url }}?size=thumb" alt="" loading="lazy" decoding="async" class="w-full h-full om-fit-cover">
+                        </button>
+                    </li>
+                    {% endfor %}
+                </ol>
+                {% if photo_count > sheet.pdf_max_photos %}
+                <p class="mt-3 text-xs text-gray-500">El PDF lleva {{ sheet.pdf_max_photos }} de las {{ photo_count }} fotos.</p>
+                {% endif %}
+                {% else %}
+                <div class="rounded-xl border-2 border-dashed border-gray-200 px-4 py-8 text-center">
+                    <span class="mx-auto w-12 h-12 rounded-full bg-gray-100 text-gray-400 flex items-center justify-center" aria-hidden="true">
+                        <svg class="w-6 h-6" {{ icon_attrs }}><path d="m2.25 15.75 5.159-5.159a2.25 2.25 0 0 1 3.182 0l5.159 5.159m-1.5-1.5 1.409-1.409a2.25 2.25 0 0 1 3.182 0l2.909 2.909m-18 3.75h16.5a1.5 1.5 0 0 0 1.5-1.5V6a1.5 1.5 0 0 0-1.5-1.5H3.75A1.5 1.5 0 0 0 2.25 6v12a1.5 1.5 0 0 0 1.5 1.5Zm10.5-11.25h.008v.008h-.008V8.25Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Z"/></svg>
+                    </span>
+                    <p class="mt-3 text-sm font-semibold text-gray-900">{{ sheet.no_photos_text }}</p>
+                </div>
+                {% endif %}
+            </section>
+
+            {# ------------------------------------------------------ Características clave (iconos del PDF) #}
+            {% if sheet.features %}
+            <section class="bg-white rounded-2xl border border-gray-200 p-4 sm:p-6" aria-label="Características principales">
+                <ul class="grid grid-cols-2 sm:grid-cols-3 gap-4">
+                    {% for feature in sheet.features %}
+                    <li class="flex items-center gap-3 min-w-0">
+                        <span class="w-10 h-10 rounded-lg bg-gray-100 text-gray-600 flex items-center justify-center shrink-0" aria-hidden="true">
+                            <svg class="w-5 h-5" {{ icon_attrs }}>
+                                {% for shape in feature.shapes %}
+                                {% if shape[0] == 'rect' %}<rect x="{{ shape[1] }}" y="{{ shape[2] }}" width="{{ shape[3] }}" height="{{ shape[4] }}" rx="1.2"/>
+                                {% elif shape[0] == 'circle' %}<circle cx="{{ shape[1] }}" cy="{{ shape[2] }}" r="{{ shape[3] }}"/>
+                                {% else %}<polyline points="{% for x, y in shape[1] %}{{ x | round(2) }},{{ y | round(2) }} {% endfor %}"/>{% endif %}
+                                {% endfor %}
+                            </svg>
+                        </span>
+                        <span class="min-w-0">
+                            <span class="block text-sm sm:text-base font-semibold text-gray-900 break-words">{{ feature.value }}</span>
+                            <span class="block text-xs text-gray-500">{{ feature.label }}</span>
+                        </span>
+                    </li>
+                    {% endfor %}
+                </ul>
+            </section>
+            {% endif %}
+
+            {# ------------------------------------------------------ Descripción #}
+            {% if sheet.description %}
+            <section class="bg-white rounded-2xl border border-gray-200 p-4 sm:p-6">
+                <h2 class="text-lg font-bold text-gray-900">Descripción</h2>
+                <p class="mt-3 text-sm text-gray-700 leading-relaxed whitespace-pre-line break-words">{{ sheet.description }}</p>
+            </section>
+            {% endif %}
+
+            {# ------------------------------------------------------ Datos #}
+            <section class="bg-white rounded-2xl border border-gray-200 p-4 sm:p-6">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-6">
+                    <div class="min-w-0">
+                        <h2 class="text-lg font-bold text-gray-900">El inmueble</h2>
+                        <dl class="mt-2 divide-y divide-gray-100">{{ data_rows(sheet.property_rows) }}</dl>
+                    </div>
+                    <div class="min-w-0">
+                        <h2 class="text-lg font-bold text-gray-900">Equipamiento y gastos</h2>
+                        <dl class="mt-2 divide-y divide-gray-100">
+                            {{ data_rows(sheet.extra_rows) }}
+                            <div class="flex items-center justify-between gap-4 py-2">
+                                <dt class="text-sm text-gray-500">Certificado energético</dt>
+                                {# Colores oficiales de la escala A–G, los del PDF #}
+                                <dd class="text-sm font-medium text-gray-900 text-right">{% if sheet.energy_colors %}<span class="inline-flex items-center justify-center rounded-lg px-2.5 py-0.5 font-bold" style="background-color: {{ sheet.energy_colors[0] }}; color: {{ sheet.energy_colors[1] }}">{{ sheet.energy }}</span>{% else %}{{ sheet.energy }}{% endif %}</dd>
+                            </div>
+                        </dl>
+                    </div>
+                </div>
+            </section>
+        </div>
+
+        {# ---------------------------------------------------------- Contacto #}
+        <aside class="space-y-6 min-w-0">
+            <section class="bg-white rounded-2xl border border-gray-200 p-4 sm:p-6">
+                <h2 class="text-lg font-bold text-gray-900">Contacto</h2>
+                {% if sheet.contact %}
+                <div class="mt-4 flex items-start gap-3">
+                    <span class="w-10 h-10 rounded-full bg-gray-900 text-white text-sm font-semibold flex items-center justify-center shrink-0" aria-hidden="true">{{ sheet.contact.initials }}</span>
+                    <div class="min-w-0">
+                        <p class="text-sm font-semibold text-gray-900 break-words">{{ sheet.contact.name }}</p>
+                        <p class="text-xs text-gray-500">Agente inmobiliario</p>
+                        {% if sheet.contact.phone %}<p class="mt-2 text-sm text-gray-700 tabular-nums">{{ sheet.contact.phone | phone_display }}</p>{% endif %}
+                        {% if sheet.contact.email %}<p class="mt-1 text-sm text-gray-700 break-all">{{ sheet.contact.email }}</p>{% endif %}
+                    </div>
+                </div>
+                {% endif %}
+                <div class="mt-4 {{ 'pt-4 border-t border-gray-100' if sheet.contact else '' }} flex items-center gap-3">
+                    {# Los logos son para fondo oscuro, como la banda del PDF #}
+                    <span class="w-12 h-12 rounded-lg bg-gray-900 flex items-center justify-center shrink-0 overflow-hidden">
+                        <img src="{{ brand.logo_url }}" alt="" loading="lazy" decoding="async" class="max-w-full object-contain" style="max-height: 100%;">
+                    </span>
+                    <div class="min-w-0">
+                        <p class="text-sm font-semibold text-gray-900">{{ brand.name }}</p>
+                        <p class="text-xs text-gray-500 break-words">{{ brand.fiscal_address }}</p>
+                        <p class="text-xs text-gray-500 tabular-nums">Tel. {{ brand.phone }}</p>
+                    </div>
+                </div>
+                <p class="mt-4 text-xs text-gray-500">Dirección exacta y visitas a través {{ 'del agente' if sheet.contact else 'de ' ~ brand.name }}.</p>
+            </section>
+
+            <section class="bg-white rounded-2xl border border-gray-200 p-4 sm:p-6">
+                <h2 class="text-xs font-semibold uppercase tracking-wide text-gray-500">Documento confidencial</h2>
+                <p class="mt-2 text-xs text-gray-500 leading-relaxed break-words">{{ sheet.legal }}</p>
+            </section>
+        </aside>
+    </div>
+</div>
+
+{% if sheet.photos %}
+{% set viewer_reference = sheet.reference %}
+{% set viewer_count = photo_count %}
+{% include 'properties/_photo_viewer.html' %}
+<script src="{{ static_url('/static/js/property-files.js') }}" defer></script>
+{% endif %}
+
+{% endblock %}

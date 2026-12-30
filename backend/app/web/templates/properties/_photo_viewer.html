@@ -1,0 +1,26 @@
+{# Visor de fotos: anterior / siguiente (flechas del teclado y deslizar), Esc o la X cierran (UI.openModal).
+   Lo comparten properties/detail.html y off_market/sheet.html; JS en /static/js/property-files.js.
+   Variables: viewer_reference y viewer_count (número de fotos) #}
+<div id="photoViewer" class="fixed inset-0 z-50 hidden !mt-0" role="dialog" aria-modal="true" aria-labelledby="photoViewerTitle" aria-hidden="true">
+    <div class="absolute inset-0 bg-gray-900" data-modal-close></div>
+    <div class="relative h-full flex flex-col outline-none" data-modal-panel tabindex="-1">
+        <header class="shrink-0 flex items-center justify-between gap-3 px-4 py-3 text-white">
+            <h2 id="photoViewerTitle" class="text-sm font-medium">Ref. {{ viewer_reference }} · <span id="photoViewerCounter">1 de {{ viewer_count }}</span></h2>
+            <button type="button" data-modal-close aria-label="Cerrar"
+                    class="w-10 h-10 -mr-2 rounded-lg text-white hover:bg-gray-800 focus:outline-none focus-visible:ring-2 flex items-center justify-center shrink-0">
+                <svg class="w-6 h-6" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12"/></svg>
+            </button>
+        </header>
+        <div class="relative flex-1 min-h-0 flex items-center justify-center om-viewer-stage" data-viewer-stage>
+            <img id="photoViewerImage" src="" alt="" class="max-w-full object-contain select-none" style="max-height: 100%;">
+            <button type="button" id="photoViewerPrev" aria-label="Foto anterior"
+                    class="absolute left-0 top-1/2 -translate-y-1/2 w-12 h-12 rounded-full om-viewer-btn text-white flex items-center justify-center focus:outline-none focus-visible:ring-2" style="margin-left: .5rem;">
+                <svg class="w-6 h-6" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 19.5 8.25 12l7.5-7.5"/></svg>
+            </button>
+            <button type="button" id="photoViewerNext" aria-label="Foto siguiente"
+                    class="absolute right-0 top-1/2 -translate-y-1/2 w-12 h-12 rounded-full om-viewer-btn text-white flex items-center justify-center focus:outline-none focus-visible:ring-2" style="margin-right: .5rem;">
+                <svg class="w-6 h-6" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="m8.25 4.5 7.5 7.5-7.5 7.5"/></svg>
+            </button>
+        </div>
+    </div>
+</div>

@@ -1,0 +1,21 @@
+{#
+  Estilos de la galería y del visor de fotos, compartidos por properties/detail.html
+  y off_market/sheet.html. Son clases que no están en el tailwind.css compilado en
+  local (no se recompila): rejilla de 3/4/6 columnas, aspect-square, object-cover,
+  alturas de la portada y el visor. Prefijo om- para que no choquen con nada.
+#}
+<style>
+    .om-photo-grid { display: grid; gap: .75rem; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .om-photo-grid-admin { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    @media (min-width: 640px) { .om-photo-grid, .om-photo-grid-admin { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+    @media (min-width: 1024px) { .om-photo-grid, .om-photo-grid-admin { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+    .om-square { aspect-ratio: 1 / 1; }
+    .om-fit-cover { object-fit: cover; }
+    .om-hero { height: 14rem; }
+    @media (min-width: 640px) { .om-hero { height: 20rem; } }
+    @media (min-width: 1024px) { .om-hero { height: 24rem; } }
+    .om-viewer-stage { padding: 0 .5rem 1rem; }
+    @media (min-width: 640px) { .om-viewer-stage { padding: 0 4.5rem 1rem; } }
+    .om-viewer-btn { background-color: rgb(31 41 55 / .85); }
+    .om-viewer-btn:hover { background-color: rgb(55 65 81); }
+</style>
