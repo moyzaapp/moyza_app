@@ -177,7 +177,8 @@ def _card_count(html, card_href):
     start = html.find(card_href)
     if start < 0:
         return None
-    match = re.search(r"<h2[^>]*>\s*(\d+)\s*</h2>", html[start:start + 3000])
+    # La ficha de filtro pinta el número en un <span> con tabular-nums (2026-12-29)
+    match = re.search(r'<span class="[^"]*tabular-nums[^"]*">\s*(\d+)\s*</span>', html[start:start + 3000])
     return int(match.group(1)) if match else None
 
 

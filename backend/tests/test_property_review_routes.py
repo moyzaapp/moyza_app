@@ -481,7 +481,8 @@ def test_campana_json_incluye_emphasis_y_label(env, monkeypatch):
 def test_listado_tarjeta_y_filtro_admin_y_agente(env):
     html = _list_html(env, env.admin)
     assert 'href="/properties?filtro=revision"' in html and "Por revisar" in html
-    assert "sm:grid-cols-3" in html
+    # La ficha va en el grupo «Atención» de la barra de filtros (2026-12-29)
+    assert "Atención" in html
 
     filtered = _list_html(env, env.admin, "revision")
     assert "PYTEST-REVR Piso Ana" in filtered
