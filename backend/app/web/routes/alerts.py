@@ -1358,8 +1358,9 @@ async def search_properties(
 
     query = db.query(Property).options(joinedload(Property.agent), selectinload(Property.company)).filter(
         Property.status != PropertyStatus.ARCHIVED,
-        # Las "No disponible" también se ofrecen (inventario sin publicar): el
-        # resultado lleva `available` para que el buscador lo indique
+        # Las "No disponible" (inventario sin publicar) y las reservadas también
+        # se ofrecen: el resultado lleva `available` y `reserved` para que el
+        # buscador lo indique
         or_(
             Property.title.ilike(like),
             Property.address.ilike(like),
@@ -1397,6 +1398,7 @@ async def search_properties(
             "company_id": p.company_id,
             "company_name": p.company.name if p.company else "",
             "available": p.is_available,
+            "reserved": p.is_reserved,
         }
         if link_alert is not None:
             item["company"] = _company_json(p.company, link_alert.company_id)

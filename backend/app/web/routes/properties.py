@@ -236,6 +236,8 @@ def _readonly_property_rows(query, search: str, include_address: bool = True,
     Cada fila lleva `is_available` (False si `estado_inmueble` dice "No
     disponible") para la marca de la tabla: las pestañas enseñan toda la
     cartera, también las No disponibles (PLAN_CARTERA_COMPLETA_LISTADO.md D3).
+    Y `is_reserved`, con la regla de `Property.is_reserved`
+    (PLAN_PROPIEDADES_RESERVADAS.md D2).
 
     Se construyen con `with_entities` sobre columnas explícitas (sin
     `Property.client`/`client_id`) para que el propietario ni siquiera se
@@ -328,6 +330,7 @@ def _readonly_property_rows(query, search: str, include_address: bool = True,
         data["public_url"] = (data.get("public_url") or "").strip() or None
         estado = data.pop("estado_inmueble", None)
         data["is_available"] = (estado or "").strip().lower() != Property.NOT_AVAILABLE_STATE
+        data["is_reserved"] = Property.is_reserved_state(estado, data["status"])
         data["is_off_market"] = data.pop("source", None) == PropertySource.OFF_MARKET
         result.append(data)
     return result
@@ -469,7 +472,9 @@ async def properties_page(
 
     # Filtro por tarjeta: '' (por defecto, ninguna tarjeta marcada: toda la
     # cartera, PLAN_CARTERA_COMPLETA_LISTADO.md D1) | 'activas' (Activa y
-    # disponible) | 'no_disponible' |
+    # disponible, sin las reservadas) | 'no_disponible' |
+    # 'reservadas' («Reservado» en el CRM o estado comercial Reservada, admin y
+    # agente; PLAN_PROPIEDADES_RESERVADAS.md D2) |
     # 'revision' (propiedades nuevas por revisar, PLAN_REVISION_PROPIEDADES_NUEVAS.md §4.4-4) |
     # 'sin_agente' (solo admin: el ETL dejó la propiedad sin captador porque
     # el del CRM no está en su diccionario, PLAN_PROPIEDAD_SIN_AGENTE_ETL.md §4;
@@ -478,7 +483,9 @@ async def properties_page(
     # PLAN_PROPIEDADES_OFF_MARKET.md D17) |
     # 'garaje_opcional' / 'venta_cuotas' (marcas manuales del admin, admin y
     # agente; PLAN_PROPIEDADES_MARCAS_GARAJE_CUOTAS.md D4, `PropertyFlag.FILTERS`).
-    allowed_filters = ("activas", "no_disponible", "revision", "off_market", *PropertyFlag.FILTERS.values())
+    allowed_filters = (
+        "activas", "reservadas", "no_disponible", "revision", "off_market", *PropertyFlag.FILTERS.values()
+    )
     if admin_view:
         allowed_filters += ("sin_agente",)
     filtro = filtro if filtro in allowed_filters else ""
@@ -596,9 +603,11 @@ async def properties_page(
     if inactive_owners:
         agents = sorted([*agents, *inactive_owners], key=lambda a: a.name or "")
 
-    # Una propiedad No disponible no cuenta como Activa aunque su status sea Activa.
+    # Una propiedad No disponible o «Reservado» en el CRM no cuenta como Activa
+    # aunque su status sea Activa (PLAN_PROPIEDADES_RESERVADAS.md D4).
     is_not_available = Property.not_available_clause()
-    is_active = (Property.status == PropertyStatus.ACTIVE) & Property.available_clause()
+    is_active = (Property.status == PropertyStatus.ACTIVE) & Property.in_market_clause()
+    is_reserved = Property.reserved_clause()
 
     # Por revisar: el admin ve todas las abiertas de la empresa (también las
     # que esperan su corrección); el agente, las suyas que esperan su OK. Solo
@@ -617,6 +626,7 @@ async def properties_page(
     # archivadas" para ellas.
     portfolio_count = base_query.filter(in_portfolio).count()
     active_count = base_query.filter(is_active).count()
+    reserved_count = base_query.filter(is_reserved).count()
     not_available_count = base_query.filter(is_not_available).count()
     review_count = base_query.filter(in_review).count()
     # Sin agente (solo admin): no archivadas de la empresa activa sin captador,
@@ -639,6 +649,8 @@ async def properties_page(
         filtered_query = filtered_query.filter(in_portfolio)
     elif filtro == "activas":
         filtered_query = filtered_query.filter(is_active)
+    elif filtro == "reservadas":
+        filtered_query = filtered_query.filter(is_reserved)
     elif filtro == "no_disponible":
         filtered_query = filtered_query.filter(is_not_available)
     elif filtro == "revision":
@@ -795,6 +807,7 @@ async def properties_page(
             "current_user": current_user,
             "active_count": active_count,
             "portfolio_count": portfolio_count,
+            "reserved_count": reserved_count,
             "not_available_count": not_available_count,
             "review_count": review_count,
             "no_agent_count": no_agent_count,

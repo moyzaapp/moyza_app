@@ -44,7 +44,7 @@ def check_automatic_reports():
             .filter(
                 Property.auto_send_report == True,
                 Property.status == PropertyStatus.ACTIVE,
-                Property.available_clause()
+                Property.in_market_clause()
             )
             .all()
         )
